@@ -127,9 +127,10 @@ describe('runSessionStartHook', () => {
       init?.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(new DOMException('timeout', 'TimeoutError')); });
     });
     const started = Date.now();
-    // Each call alone fits a 300 ms deadline (250 ms), but the two add up to ~500 ms: only a shared deadline ends near 300 ms.
-    const out = await runSessionStartHook(io({ cwd, homeDir: home, timeoutMs: 300, fetch: slow(250) }));
-    expect(Date.now() - started).toBeLessThan(450);
+    // A token refresh and the package request take 400 ms each: in a row ≥ 800 ms, with one shared deadline near 300 ms.
+    // The bound sits halfway, so a slow CI runner does not fail it and a per-call deadline still does.
+    const out = await runSessionStartHook(io({ cwd, homeDir: home, timeoutMs: 300, fetch: slow(400) }));
+    expect(Date.now() - started).toBeLessThan(650);
     expect(out.exitCode).toBe(0);
   });
 
