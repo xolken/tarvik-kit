@@ -7533,8 +7533,9 @@ function parseGeneric(command, rest) {
 
 // src/login.ts
 var BASE_URLS = {
-  qa: { web: "https://qa.tarvik.co", api: "https://qa.api.tarvik.co" },
-  prod: { web: "https://tarvik.co", api: "https://api.tarvik.co" }
+  // The app moved to app.<domain>; tarvik.co is the public site (RES-048, RES-053). Tokens issued before still work.
+  qa: { web: "https://qa.app.tarvik.co", api: "https://qa.api.tarvik.co" },
+  prod: { web: "https://app.tarvik.co", api: "https://api.tarvik.co" }
 };
 var CLIENT_ID = "tarvik-cli";
 var DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";

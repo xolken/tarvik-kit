@@ -12,7 +12,7 @@ Nunca escribes vigente: esta skill solo lee y propone acciones. Respeta las excl
 
 1. **Kit local:** corre `tarvik doctor`. Si algo sale con ✗, di cómo arreglarlo (por ejemplo `tarvik login`, `tarvik project add` o la instalación del plugin).
 2. **Memoria:** corre `tarvik status` (o `tarvik_health` con `tenant` y `corpus`). Reporta en una tabla corta:
-   - provisionales por vencer y vencidos (se ratifican o archivan en tarvik.co → Provisionales);
+   - provisionales por vencer y vencidos (se ratifican o archivan en app.tarvik.co → Provisionales);
    - propuestas en la Cola y contradicciones abiertas;
    - enlaces rotos de la importación, títulos duplicados y fichas viejas;
    - gasto de Vertex del mes contra el techo.

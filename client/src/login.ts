@@ -1,8 +1,9 @@
 import type { Credentials, Env } from './credentials.js';
 
 export const BASE_URLS: Record<Env, { web: string; api: string }> = {
-  qa: { web: 'https://qa.tarvik.co', api: 'https://qa.api.tarvik.co' },
-  prod: { web: 'https://tarvik.co', api: 'https://api.tarvik.co' },
+  // The app moved to app.<domain>; tarvik.co is the public site (RES-048, RES-053). Tokens issued before still work.
+  qa: { web: 'https://qa.app.tarvik.co', api: 'https://qa.api.tarvik.co' },
+  prod: { web: 'https://app.tarvik.co', api: 'https://api.tarvik.co' },
 };
 export const CLIENT_ID = 'tarvik-cli';
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';

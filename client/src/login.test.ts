@@ -15,7 +15,7 @@ function io(tokenAnswers: { status: number; body: unknown; headers?: Record<stri
       const body = String(init?.body ?? '');
       calls.push({ url: String(url), body });
       if (String(url).endsWith('/device/code')) {
-        return Response.json({ device_code: 'dev1', user_code: 'ABCD-EFGH', verification_uri_complete: 'https://qa.tarvik.co/dispositivo?user_code=ABCD-EFGH', interval: 5, expires_in: 1800 });
+        return Response.json({ device_code: 'dev1', user_code: 'ABCD-EFGH', verification_uri_complete: 'https://qa.app.tarvik.co/dispositivo?user_code=ABCD-EFGH', interval: 5, expires_in: 1800 });
       }
       if (String(url).endsWith('/oauth2/revoke')) return new Response(null, { status: 200 });
       const answer = tokenAnswers.shift() ?? { status: 500, body: {} };
@@ -43,7 +43,7 @@ describe('login', () => {
     expect(new URLSearchParams(codeCall?.body).get('resource')).toBe(BASE_URLS.qa.api);
     expect(new URLSearchParams(codeCall?.body).get('scope')).toContain('offline_access');
     expect(t.printed.join('\n')).toContain('ABCD-EFGH');
-    expect(t.printed.join('\n')).toContain('https://qa.tarvik.co/dispositivo?user_code=ABCD-EFGH');
+    expect(t.printed.join('\n')).toContain('https://qa.app.tarvik.co/dispositivo?user_code=ABCD-EFGH');
   });
 
   it('polls while authorization is pending and saves the tokens', async () => {

@@ -55,11 +55,13 @@ Lo que dices y lo que hace cada skill: [docs/skills-y-mcp.md](docs/skills-y-mcp.
 - [Cómo funciona: arranque, copia local, recordatorio y datos que salen de tu máquina](docs/como-funciona.md)
 - [Solución de problemas](docs/problemas.md)
 
+La guía completa de Tarvik (conceptos, uso del panel y preguntas frecuentes) está en [docs.tarvik.co](https://docs.tarvik.co). ¿Dudas o acceso anticipado? Escribe a [hola@tarvik.co](mailto:hola@tarvik.co).
+
 ## Seguridad y privacidad
 
 - El agente **nunca escribe vigente**: todo lo que captura entra como propuesta, y lo normativo espera la aprobación de una persona con autoridad.
 - Las credenciales viven en `~/.config/tarvik/credentials.<env>.json` con permisos `0600`. El token de acceso dura 15 minutos y el de refresco rota en cada uso.
-- Puedes revocar cada dispositivo o agente en **tarvik.co → Tu cuenta → Agentes y dispositivos**.
+- Puedes revocar cada dispositivo o agente en **app.tarvik.co → Tu cuenta → Agentes y dispositivos**.
 - El contenido que llega de fuentes externas se marca como no confiable dentro del paquete.
 
 Para reportar una vulnerabilidad, mira [SECURITY.md](SECURITY.md).

@@ -16,4 +16,4 @@ Nunca escribes vigente: una regla es normativa y siempre espera la aprobación d
    - si choca con una regla de la organización desde lo personal, avisa: gana la organización, y lo personal solo puede agregar exigencias.
 3. **Confirmación:** muestra a la persona la regla final y el diff, y espera su sí antes de proponer.
 4. **Propón** con `tarvik_propose` (`type_hint: rule`, título igual al de la regla que reemplaza). Para derogar sin reemplazo, propone una nota que lo explique y di que la derogación la ejecuta un owner con `records:repeal`.
-5. **Enlace a la Cola:** «Queda por aprobar en https://tarvik.co/aprobacion/<proposal_id>».
+5. **Enlace a la Cola:** «Queda por aprobar en https://app.tarvik.co/aprobacion/<proposal_id>».

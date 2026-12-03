@@ -45,7 +45,7 @@ Tarvik decide qué memoria cargar según la carpeta en la que abres Claude Code:
   ! tarvik project add --tenant <tenant> --corpus <corpus> --default <tu-slug>/personal
   ```
 
-El *tenant* es la organización (o tu espacio personal) y el *corpus* es el proyecto dentro de ella. Los encuentras en tarvik.co. Detalles en [configuracion.md](configuracion.md).
+El *tenant* es la organización (o tu espacio personal) y el *corpus* es el proyecto dentro de ella. Los encuentras en app.tarvik.co. Detalles en [configuracion.md](configuracion.md).
 
 ## 4. Comprueba
 
@@ -73,4 +73,4 @@ Después reinicia la sesión. Cada versión es un tag `vX.Y.Z` del repo.
 /plugin uninstall tarvik@xolken-tarvik
 ```
 
-Si además quieres borrar la configuración, el mapa de proyectos y la copia local, elimina `~/.config/tarvik/`. También puedes revocar el dispositivo desde **tarvik.co → Tu cuenta → Agentes y dispositivos**.
+Si además quieres borrar la configuración, el mapa de proyectos y la copia local, elimina `~/.config/tarvik/`. También puedes revocar el dispositivo desde **app.tarvik.co → Tu cuenta → Agentes y dispositivos**.
