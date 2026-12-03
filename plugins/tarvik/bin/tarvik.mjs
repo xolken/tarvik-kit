@@ -8153,51 +8153,88 @@ import { mkdir as mkdir5, readdir as readdir3, readFile as readFile9, rm as rm2,
 import { join as join7 } from "node:path";
 var CAPTURE_REMINDER = "Antes de cerrar, eval\xFAa con el criterio de `tarvik-capture` si este trabajo dej\xF3 algo que valga recordar (un bug con causa no obvia, una decisi\xF3n con alternativas, una configuraci\xF3n dif\xEDcil de encontrar). Si s\xED, capt\xFAralo; si no, termina sin mencionarlo.";
 var MIN_TOOL_CALLS = 8;
+var SEGMENT_TOOL_CALLS = 40;
 var MARKER_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
 var SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 var field = (value, key) => typeof value === "object" && value !== null ? Reflect.get(value, key) : void 0;
 var remindersDir = (home) => join7(configDir(home), "reminders");
+var isProposal = (name) => typeof name === "string" && name.endsWith("tarvik_propose");
 async function runStopHook(input, io) {
   try {
     if (io.env["TARVIK_CAPTURE_REMINDER"] === "0" || field(input, "stop_hook_active") === true) return "";
     const sessionId = field(input, "session_id");
     const transcript = field(input, "transcript_path");
     if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId) || typeof transcript !== "string") return "";
-    const marker = join7(remindersDir(io.homeDir), sessionId);
-    if (await stat(marker).then(() => true, () => false)) return "";
-    const turn = lastTurn(await readFile9(transcript, "utf8"));
+    const lines = (await readFile9(transcript, "utf8")).split("\n");
+    const turn = lastTurn(lines);
     if (turn.toolCalls < MIN_TOOL_CALLS || turn.proposed) return "";
+    const marker = join7(remindersDir(io.homeDir), sessionId);
+    const reminded = await readMarker(marker);
+    const session = sessionCalls(lines);
+    if (reminded !== null) {
+      if (session.toolCalls - reminded < SEGMENT_TOOL_CALLS) return "";
+      if (session.atLastProposal !== null && session.toolCalls - session.atLastProposal < SEGMENT_TOOL_CALLS) return "";
+    }
     await mkdir5(remindersDir(io.homeDir), { recursive: true, mode: 448 });
-    await writeFile6(marker, io.now().toISOString());
+    await writeFile6(marker, JSON.stringify({ at: io.now().toISOString(), toolCalls: session.toolCalls }));
     await pruneMarkers(io);
     return JSON.stringify({ decision: "block", reason: CAPTURE_REMINDER });
   } catch {
     return "";
   }
 }
-function lastTurn(jsonl) {
+async function readMarker(path) {
+  let text;
+  try {
+    text = await readFile9(path, "utf8");
+  } catch {
+    return null;
+  }
+  try {
+    const calls = field(JSON.parse(text), "toolCalls");
+    return typeof calls === "number" && Number.isFinite(calls) ? calls : 0;
+  } catch {
+    return 0;
+  }
+}
+function counted(line) {
+  let entry;
+  try {
+    entry = JSON.parse(line);
+  } catch {
+    return void 0;
+  }
+  if (field(entry, "isSidechain") === true || field(entry, "isMeta") === true) return void 0;
+  return entry;
+}
+function toolUses(entry) {
+  const content = field(field(entry, "message"), "content");
+  if (field(entry, "type") !== "assistant" || !Array.isArray(content)) return [];
+  return content.filter((block) => field(block, "type") === "tool_use");
+}
+function lastTurn(lines) {
   const turn = { toolCalls: 0, proposed: false };
-  const lines = jsonl.split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
-    let entry;
-    try {
-      entry = JSON.parse(lines[i] ?? "");
-    } catch {
-      continue;
-    }
-    if (field(entry, "isSidechain") === true || field(entry, "isMeta") === true) continue;
-    const content = field(field(entry, "message"), "content");
-    const type = field(entry, "type");
-    if (type === "user" && isPrompt(content)) return turn;
-    if (type !== "assistant" || !Array.isArray(content)) continue;
-    for (const block of content) {
-      if (field(block, "type") !== "tool_use") continue;
+    const entry = counted(lines[i] ?? "");
+    if (entry === void 0) continue;
+    if (field(entry, "type") === "user" && isPrompt(field(field(entry, "message"), "content"))) return turn;
+    for (const block of toolUses(entry)) {
       turn.toolCalls += 1;
-      const name = field(block, "name");
-      if (typeof name === "string" && name.endsWith("tarvik_propose")) turn.proposed = true;
+      if (isProposal(field(block, "name"))) turn.proposed = true;
     }
   }
   return turn;
+}
+function sessionCalls(lines) {
+  const session = { toolCalls: 0, atLastProposal: null };
+  for (const line of lines) {
+    if (!line.includes('"tool_use"')) continue;
+    for (const block of toolUses(counted(line))) {
+      session.toolCalls += 1;
+      if (isProposal(field(block, "name"))) session.atLastProposal = session.toolCalls;
+    }
+  }
+  return session;
 }
 function isPrompt(content) {
   if (typeof content === "string") return true;

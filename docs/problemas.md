@@ -15,6 +15,6 @@ Empieza siempre con `! tarvik doctor`. Esto es lo que significa cada aviso.
 | «Las reglas vigentes no caben en el presupuesto…» | Hay tantas reglas que no queda espacio para las fichas. | Pide en tu organización que consoliden reglas. |
 | No aparece el contexto al arrancar | El plugin no está instalado o la sesión es anterior a la instalación. | `/plugin` para revisar, y reinicia la sesión. |
 | `tarvik: command not found` en la terminal | El plugin solo lo pone en el `PATH` de Claude Code. | Usa `!` dentro de Claude Code, o el alias de [comandos.md](comandos.md#el-comando-tarvik-fuera-de-claude-code). |
-| El agente insiste en capturar | Es el recordatorio del hook `Stop`, una vez por sesión. | `TARVIK_CAPTURE_REMINDER=0` |
+| El agente insiste en capturar | Es el recordatorio del hook `Stop`: sale una vez y, después, como mucho cada 40 herramientas sin capturas. | `TARVIK_CAPTURE_REMINDER=0` |
 
 Si nada de esto lo resuelve, abre un issue en [xolken/tarvik-kit](https://github.com/xolken/tarvik-kit/issues) con la salida de `tarvik doctor`, **sin** tus credenciales ni el contenido de tus paquetes.
