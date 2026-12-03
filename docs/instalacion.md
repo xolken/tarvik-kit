@@ -4,7 +4,7 @@
 
 - **Claude Code**, con soporte de plugins.
 - **Node.js 22 o superior** en el `PATH`. El cliente `tarvik` es un solo archivo JavaScript dentro del plugin y no necesita `npm install`.
-- **Una cuenta en Tarvik.** Al iniciar sesión por primera vez en [tarvik.co](https://tarvik.co) se crea tu espacio personal. Para la memoria de tu organización, alguien de ella tiene que invitarte.
+- **Una cuenta con acceso a Tarvik.** Tarvik está en acceso anticipado: por ahora solo entran las personas y los equipos invitados, con su cuenta de Google. Para la memoria de tu organización, alguien de ella tiene que invitarte. Si aún no tienes acceso, pídeselo a quien administra tu organización.
 
 ## 1. Instala el plugin
 
