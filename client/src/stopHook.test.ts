@@ -1,10 +1,10 @@
-import { mkdtemp, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CAPTURE_REMINDER, MIN_TOOL_CALLS, runStopHook, type StopIo } from './stopHook.js';
+import { CAPTURE_REMINDER, MIN_TOOL_CALLS, SEGMENT_TOOL_CALLS, runStopHook, type StopIo } from './stopHook.js';
 
-// RES-041: a Stop hook asks the agent, once per session, to weigh `tarvik-capture` after a long turn.
+// RES-041 and RES-052: a Stop hook asks the agent to weigh `tarvik-capture` after a long turn; again only after a segment of work.
 const NOW = new Date('2026-12-02T15:00:00.000Z');
 
 const prompt = (text: string) => ({ type: 'user', message: { role: 'user', content: text } });
@@ -32,11 +32,51 @@ describe('Stop hook: capture reminder (RES-041)', () => {
     expect(CAPTURE_REMINDER).toContain('tarvik-capture');
   });
 
-  it('reminds only once per session', async () => {
+  it('does not remind again until a segment of work has passed', async () => {
     const { io, input } = await setup(LONG);
     expect(await runStopHook(input(), io)).not.toBe('');
     expect(await runStopHook(input(), io)).toBe('');
     expect(await runStopHook(input({ session_id: 'ses-2' }), io)).not.toBe(''); // another session starts fresh
+  });
+
+  it('reminds again after SEGMENT_TOOL_CALLS more tool calls without a proposal (RES-052)', async () => {
+    const { transcript, io, input } = await setup(LONG);
+    expect(await runStopHook(input(), io)).not.toBe('');
+    const short = [prompt('sigue'), ...calls(SEGMENT_TOOL_CALLS - MIN_TOOL_CALLS - 1), said('a'), prompt('otra'), ...calls(MIN_TOOL_CALLS), said('b')];
+    await writeFile(transcript, `${[...LONG, ...short].map((e) => JSON.stringify(e)).join('\n')}\n`);
+    expect(await runStopHook(input(), io)).toBe(''); // one call short of a segment
+    await writeFile(transcript, `${[...LONG, ...short, prompt('más'), ...calls(MIN_TOOL_CALLS), said('c')].map((e) => JSON.stringify(e)).join('\n')}\n`);
+    expect(JSON.parse(await runStopHook(input(), io))).toEqual({ decision: 'block', reason: CAPTURE_REMINDER });
+  });
+
+  it('a proposal in the session restarts the segment', async () => {
+    const work = [prompt('a'), ...calls(SEGMENT_TOOL_CALLS), said('a')];
+    const proposed = [prompt('guarda'), ...calls(1, 'mcp__plugin_tarvik_tarvik__tarvik_propose'), said('Propuse.')];
+    const { transcript, io, input } = await setup(LONG);
+    await runStopHook(input(), io);
+    await writeFile(transcript, `${[...LONG, ...work, ...proposed, prompt('b'), ...calls(MIN_TOOL_CALLS), said('b')].map((e) => JSON.stringify(e)).join('\n')}\n`);
+    expect(await runStopHook(input(), io)).toBe(''); // only 8 calls since the proposal
+    await writeFile(transcript, `${[...LONG, ...work, ...proposed, ...calls(SEGMENT_TOOL_CALLS), prompt('b'), ...calls(MIN_TOOL_CALLS), said('b')].map((e) => JSON.stringify(e)).join('\n')}\n`);
+    expect(await runStopHook(input(), io)).not.toBe('');
+  });
+
+  it('reads a RES-041 marker (only a date) as a reminder at the start of the session', async () => {
+    const { home, transcript, io, input } = await setup(LONG);
+    await mkdir(join(home, '.config', 'tarvik', 'reminders'), { recursive: true });
+    await writeFile(join(home, '.config', 'tarvik', 'reminders', 'ses-1'), '2026-12-02T13:27:08.566Z');
+    expect(await runStopHook(input(), io)).toBe(''); // 8 calls since then
+    await writeFile(transcript, `${[prompt('x'), ...calls(SEGMENT_TOOL_CALLS), said('x'), ...LONG].map((e) => JSON.stringify(e)).join('\n')}\n`);
+    expect(await runStopHook(input(), io)).not.toBe('');
+    const marker = JSON.parse(await readFile(join(home, '.config', 'tarvik', 'reminders', 'ses-1'), 'utf8'));
+    expect(marker).toEqual({ at: NOW.toISOString(), toolCalls: SEGMENT_TOOL_CALLS + MIN_TOOL_CALLS });
+  });
+
+  it('does not count subagent calls toward the segment', async () => {
+    const side = { ...toolUse(), isSidechain: true };
+    const { transcript, io, input } = await setup(LONG);
+    await runStopHook(input(), io);
+    await writeFile(transcript, `${[...LONG, ...Array.from({ length: 100 }, () => side), prompt('y'), ...calls(MIN_TOOL_CALLS), said('y')].map((e) => JSON.stringify(e)).join('\n')}\n`);
+    expect(await runStopHook(input(), io)).toBe('');
   });
 
   it('stays quiet when Claude Code is already continuing because of a stop hook', async () => {

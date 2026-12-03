@@ -20,7 +20,9 @@ Todo el arranque tiene **un solo plazo de 3 segundos**. El hook nunca falla ni b
 
 ## Al cerrar un turno (hook `Stop`)
 
-Si en el último turno el agente usó **8 herramientas o más** y no propuso nada a Tarvik, el hook le pide una sola vez por sesión que evalúe con el criterio de `tarvik-capture` si hay algo que valga recordar. Si no lo hay, el agente termina sin mencionarlo.
+Si en el último turno el agente usó **8 herramientas o más** y no propuso nada a Tarvik, el hook le pide que evalúe con el criterio de `tarvik-capture` si hay algo que valga recordar. Si no lo hay, el agente termina sin mencionarlo.
+
+Después del primer aviso, vuelve a pedirlo solo cuando pasan **40 herramientas** sin un aviso ni una captura, contadas en toda la sesión aunque se compacte. Así las sesiones largas no se quedan con un único aviso al principio.
 
 Lo apagas con `TARVIK_CAPTURE_REMINDER=0`. Si algo falla, el agente se detiene como si el hook no existiera.
 

@@ -39,7 +39,7 @@ Si el repo ya trae `.claude/tarvik.json`, la próxima sesión arranca con sus re
 | Pieza | Qué hace |
 |---|---|
 | Hook `SessionStart` | Inyecta el paquete de contexto de cada fuente de la carpeta. Nunca bloquea el arranque: si Tarvik tarda más de 3 s, usa la copia local. |
-| Hook `Stop` | Al cerrar un turno largo, le recuerda al agente una vez por sesión que evalúe si hay algo que capturar. |
+| Hook `Stop` | Al cerrar un turno largo, le recuerda al agente que evalúe si hay algo que capturar: una vez y, después, como mucho cada 40 herramientas sin capturas. |
 | 6 skills | `tarvik-capture`, `tarvik-rule`, `tarvik-ingest`, `tarvik-promote`, `tarvik-recall` y `tarvik-status`. |
 | MCP `tarvik` | Las herramientas para leer y proponer en Tarvik (`https://api.tarvik.co/mcp`). |
 | CLI `tarvik` | Inicio de sesión, mapa de proyectos, importación, exportación y diagnóstico. Viene empaquetado en el plugin, sin `npm install`. |
