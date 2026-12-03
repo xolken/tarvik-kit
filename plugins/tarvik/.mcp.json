@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "tarvik": { "type": "http", "url": "https://api.tarvik.co/mcp" }
+  }
+}

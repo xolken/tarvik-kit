@@ -1,0 +1,98 @@
+# Configuración
+
+Tarvik decide qué memoria cargar según la carpeta en la que abres Claude Code. Combina dos fuentes: el archivo del repo y tu mapa de proyectos.
+
+## Conceptos
+
+- **Tenant:** una organización, o tu espacio personal. Tu espacio personal usa el slug de tu correo.
+- **Corpus:** un proyecto o área dentro del tenant. Un corpus puede heredar de otro: el de un producto hereda el de la organización.
+- **Fuente:** un par `tenant/corpus`. Al arrancar, cada fuente aporta un paquete sellado de contexto.
+
+Los slugs usan minúsculas, números y guiones (`^[a-z0-9][a-z0-9-]{0,62}$`).
+
+## `.claude/tarvik.json`: la configuración del repo
+
+Es un archivo versionado en el repo, así que todo el equipo arranca igual:
+
+```json
+{ "tenant": "acme", "corpus": "portal" }
+```
+
+| Campo | Obligatorio | Qué es |
+|---|---|---|
+| `corpus` | sí | El corpus del repo. |
+| `tenant` | recomendado | El tenant del corpus. Si falta, se toma del mapa, y si el mapa tampoco lo tiene, de tu única membresía. |
+| `env` | no | `"qa"` para que este repo use el entorno de QA. |
+
+El cliente busca el archivo desde la carpeta actual hacia arriba hasta la raíz del repo. Si el corpus no es un slug válido, el arranque lo avisa y no inyecta nada.
+
+## `~/.config/tarvik/projects.json`: tu mapa de proyectos
+
+Es personal, de tu máquina. Lo escribe `tarvik project add` y lo puedes editar a mano:
+
+```json
+{
+  "env": "prod",
+  "default": [{ "tenant": "ana", "corpus": "personal" }],
+  "paths": [
+    {
+      "prefix": "~/Projects/portal",
+      "sources": [{ "tenant": "acme", "corpus": "portal" }, { "tenant": "ana", "corpus": "personal" }],
+      "capture": { "tenant": "acme", "corpus": "portal" }
+    }
+  ]
+}
+```
+
+| Campo | Qué es |
+|---|---|
+| `env` | El entorno por defecto (`prod` o `qa`). |
+| `default` | Las fuentes de las carpetas que no están en el mapa. La primera indica cuál es tu tenant personal. |
+| `paths[].prefix` | La carpeta. Acepta `~`, y cubre también sus subcarpetas. |
+| `paths[].sources` | Lo que se carga en esa carpeta. |
+| `paths[].capture` | Adónde van las capturas del agente. Es opcional. |
+
+Si el archivo está mal formado, se trata como si no existiera: el arranque nunca se rompe por él.
+
+## Cómo se resuelven las fuentes
+
+1. Se toma la entrada del mapa con el prefijo **más largo** que contenga la carpeta.
+2. Las fuentes son la del `.claude/tarvik.json` del repo más las de esa entrada, sin repetir.
+3. Si no hay archivo ni entrada, se usa `default`, y el arranque sugiere `tarvik project add`.
+4. Las fuentes de la organización van **antes** que las personales. Si una regla de la organización choca con una personal, gana la de la organización: las personales solo pueden agregar exigencias.
+5. **Capturas:** van a `capture` si la carpeta lo define; si no, a la primera fuente que no sea personal; y si no hay ninguna, a la personal.
+
+`tarvik project where` muestra el resultado para la carpeta actual.
+
+## Entornos: producción y QA
+
+| Entorno | Web | API y MCP |
+|---|---|---|
+| `prod` | `https://tarvik.co` | `https://api.tarvik.co` |
+| `qa` | `https://qa.tarvik.co` | `https://qa.api.tarvik.co` |
+
+Para usar QA:
+
+- **En un repo:** pon `"env": "qa"` en `.claude/tarvik.json`.
+- **En toda la máquina:** pon `"env": "qa"` en el mapa.
+- **En un comando:** `--env qa`, por ejemplo `tarvik login --env qa`. Cada entorno tiene su propia sesión.
+
+El MCP del plugin apunta a producción. Para QA, agrega en tu configuración de Claude Code un servidor MCP HTTP con `https://qa.api.tarvik.co/mcp`.
+
+## Variables de entorno
+
+| Variable | Efecto |
+|---|---|
+| `TARVIK_CAPTURE_REMINDER=0` | Apaga el recordatorio de captura del hook `Stop`. Puedes ponerla en `env` de `~/.claude/settings.json`. |
+
+## Archivos locales
+
+Todo vive en `~/.config/tarvik/`, con permisos `0700` para la carpeta y `0600` para los archivos:
+
+| Archivo | Contenido |
+|---|---|
+| `credentials.<env>.json` | Los tokens de la sesión de ese entorno. |
+| `projects.json` | Tu mapa de proyectos. |
+| `cache/<env>/<tenant>/<corpus>.json` | La última copia del paquete de cada fuente, para arrancar sin red. |
+| `cache/<env>/health.json` | Los totales de `tarvik status` que muestra `tarvik statusline`. |
+| `reminders/<sesión>` | La marca de que ya se recordó capturar en esa sesión. Se borra a los 7 días. |

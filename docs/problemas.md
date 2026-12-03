@@ -1,0 +1,20 @@
+# Solución de problemas
+
+Empieza siempre con `! tarvik doctor`. Esto es lo que significa cada aviso.
+
+| Aviso o síntoma | Causa | Qué hacer |
+|---|---|---|
+| `✗ sesión de prod` | No hay credenciales, o están dañadas. | `! tarvik login` |
+| `✗ mapa de proyectos` | No existe `~/.config/tarvik/projects.json`, o está mal formado. | `! tarvik project add …`. Si la carpeta ya trae `.claude/tarvik.json`, no lo necesitas. |
+| `✗ MCP alcanzable` | No hay red, o hay un proxy que bloquea `api.tarvik.co`. | Revisa la conexión. El arranque sigue funcionando con la copia local. |
+| «Carpeta sin proyecto en Tarvik» | La carpeta no está en el mapa ni tiene `.claude/tarvik.json`. | `! tarvik project add --tenant <t> --corpus <c>` |
+| «no dice de qué tenant es; nombra el tenant…» | `.claude/tarvik.json` no trae `tenant` y perteneces a varios. | Agrega `"tenant"` al archivo del repo, o asocia la carpeta en el mapa. |
+| «el corpus de .claude/tarvik.json no es válido» | El corpus no es un slug (minúsculas, números y guiones). | Corrige el archivo. |
+| «no hay sesión ni copia local del corpus…» | Primera vez en esa fuente, y sin sesión. | `! tarvik login` y abre una sesión nueva. |
+| «Sin conexión con Tarvik: copia del …» | Tarvik no respondió en 3 s. | Nada: es la copia local. La próxima sesión la renueva. |
+| «Las reglas vigentes no caben en el presupuesto…» | Hay tantas reglas que no queda espacio para las fichas. | Pide en tu organización que consoliden reglas. |
+| No aparece el contexto al arrancar | El plugin no está instalado o la sesión es anterior a la instalación. | `/plugin` para revisar, y reinicia la sesión. |
+| `tarvik: command not found` en la terminal | El plugin solo lo pone en el `PATH` de Claude Code. | Usa `!` dentro de Claude Code, o el alias de [comandos.md](comandos.md#el-comando-tarvik-fuera-de-claude-code). |
+| El agente insiste en capturar | Es el recordatorio del hook `Stop`, una vez por sesión. | `TARVIK_CAPTURE_REMINDER=0` |
+
+Si nada de esto lo resuelve, abre un issue en [xolken/tarvik-kit](https://github.com/xolken/tarvik-kit/issues) con la salida de `tarvik doctor`, **sin** tus credenciales ni el contenido de tus paquetes.

@@ -1,0 +1,16 @@
+{
+  "name": "xolken-tarvik",
+  "owner": {
+    "name": "Xolken"
+  },
+  "metadata": {
+    "description": "Plugins de Xolken para Claude Code: el kit de cliente de Tarvik."
+  },
+  "plugins": [
+    {
+      "name": "tarvik",
+      "source": "./plugins/tarvik",
+      "description": "Memoria gobernada de Tarvik en Claude Code: contexto al arrancar, skills para capturar, consultar, crear reglas, documentar y promover, y el MCP."
+    }
+  ]
+}

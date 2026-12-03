@@ -1,0 +1,5 @@
+#!/bin/sh
+# The Tarvik client bundled in the plugin (built with `npm run bundle -w @tarvik/client`). Claude Code puts this folder on
+# the PATH of its Bash tool, so the skills call `tarvik` by name; the hook calls it through ${CLAUDE_PLUGIN_ROOT}.
+DIR=$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && pwd)
+exec node "$DIR/tarvik.mjs" "$@"

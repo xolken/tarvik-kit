@@ -1,0 +1,19 @@
+{
+  "name": "tarvik-kit",
+  "private": true,
+  "description": "Tarvik client kit for Claude Code: the tarvik CLI, the session hooks, the skills and the MCP.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "client"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck -w @tarvik/client",
+    "test": "npm test -w @tarvik/client",
+    "bundle": "npm run bundle -w @tarvik/client",
+    "check": "npm run typecheck && npm test && npm run bundle && git diff --exit-code plugins/tarvik/bin"
+  }
+}

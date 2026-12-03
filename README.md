@@ -1,0 +1,78 @@
+# Kit de Tarvik para Claude Code
+
+[![ci](https://github.com/xolken/tarvik-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/xolken/tarvik-kit/actions/workflows/ci.yml)
+[![licencia MIT](https://img.shields.io/badge/licencia-MIT-blue.svg)](LICENSE)
+[![@tarvik/contract](https://img.shields.io/npm/v/@tarvik/contract?label=%40tarvik%2Fcontract)](https://www.npmjs.com/package/@tarvik/contract)
+
+[Tarvik](https://tarvik.co) es la memoria gobernada para personas, equipos y sus agentes de IA: las reglas, las decisiones y lo aprendido viven en un solo lugar, con quién lo aprobó y desde cuándo rige. Este kit la lleva a Claude Code.
+
+Con el plugin instalado, cada sesión de Claude Code:
+
+- **arranca sabiendo** las reglas vigentes y la ficha del proyecto en el que estás, en un paquete sellado, con la organización primero y después lo tuyo;
+- **funciona sin red**, con la última copia local;
+- **captura lo que vale la pena**: el agente propone aprendizajes, reglas y documentos, y una persona los aprueba en Tarvik antes de que rijan;
+- **consulta** la memoria por el MCP, citando cada registro.
+
+## Empieza en 3 pasos
+
+Requisitos: [Claude Code](https://claude.com/claude-code), Node.js 22 o superior y una cuenta en [tarvik.co](https://tarvik.co).
+
+1. Instala el plugin desde Claude Code:
+   ```
+   /plugin marketplace add xolken/tarvik-kit
+   /plugin install tarvik@xolken-tarvik
+   ```
+2. Abre una sesión nueva e inicia sesión en Tarvik:
+   ```
+   ! tarvik login
+   ```
+   Abre el enlace que imprime, entra con tu cuenta y confirma el código.
+3. Comprueba que todo está bien:
+   ```
+   ! tarvik doctor
+   ```
+
+Si el repo ya trae `.claude/tarvik.json`, la próxima sesión arranca con sus reglas. Si no, asócialo con `! tarvik project add --tenant <tenant> --corpus <corpus>`. Guía completa: [docs/instalacion.md](docs/instalacion.md).
+
+## Qué trae
+
+| Pieza | Qué hace |
+|---|---|
+| Hook `SessionStart` | Inyecta el paquete de contexto de cada fuente de la carpeta. Nunca bloquea el arranque: si Tarvik tarda más de 3 s, usa la copia local. |
+| Hook `Stop` | Al cerrar un turno largo, le recuerda al agente una vez por sesión que evalúe si hay algo que capturar. |
+| 6 skills | `tarvik-capture`, `tarvik-rule`, `tarvik-ingest`, `tarvik-promote`, `tarvik-recall` y `tarvik-status`. |
+| MCP `tarvik` | Las herramientas para leer y proponer en Tarvik (`https://api.tarvik.co/mcp`). |
+| CLI `tarvik` | Inicio de sesión, mapa de proyectos, importación, exportación y diagnóstico. Viene empaquetado en el plugin, sin `npm install`. |
+
+Lo que dices y lo que hace cada skill: [docs/skills-y-mcp.md](docs/skills-y-mcp.md).
+
+## Documentación
+
+- [Instalación, actualización y desinstalación](docs/instalacion.md)
+- [Configuración: `.claude/tarvik.json`, el mapa de proyectos y QA](docs/configuracion.md)
+- [Referencia del CLI `tarvik`](docs/comandos.md)
+- [Skills y MCP](docs/skills-y-mcp.md)
+- [Cómo funciona: arranque, copia local, recordatorio y datos que salen de tu máquina](docs/como-funciona.md)
+- [Solución de problemas](docs/problemas.md)
+
+## Seguridad y privacidad
+
+- El agente **nunca escribe vigente**: todo lo que captura entra como propuesta, y lo normativo espera la aprobación de una persona con autoridad.
+- Las credenciales viven en `~/.config/tarvik/credentials.<env>.json` con permisos `0600`. El token de acceso dura 15 minutos y el de refresco rota en cada uso.
+- Puedes revocar cada dispositivo o agente en **tarvik.co → Tu cuenta → Agentes y dispositivos**.
+- El contenido que llega de fuentes externas se marca como no confiable dentro del paquete.
+
+Para reportar una vulnerabilidad, mira [SECURITY.md](SECURITY.md).
+
+## Desarrollo
+
+```
+npm ci
+npm run check   # tipos, pruebas, bundle y que el bundle del plugin esté al día
+```
+
+Cómo está organizado el repo y cómo se publica una versión: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licencia
+
+MIT © Xolken. Ver [LICENSE](LICENSE).

@@ -1,0 +1,20 @@
+---
+name: tarvik-capture
+description: Guarda un aprendizaje en Tarvik como propuesta atómica. Úsala cuando la persona diga "recuerda", "recuerda que", "guarda esto", "anota", "no olvides", "toma nota", "documenta este aprendizaje", y por iniciativa propia después de resolver algo no trivial (un bug con causa no obvia, una decisión con alternativas, una configuración difícil de encontrar).
+when_to_use: Hechos y aprendizajes. Si la frase dice cómo debe comportarse el agente ("de ahora en adelante", "siempre", "nunca"), usa tarvik-rule. Para documentos o archivos largos, usa tarvik-ingest.
+---
+
+# tarvik-capture
+
+Nunca escribes vigente: propones. Lo descriptivo y los errores (`mistake`, `anti_pattern`) entran como **provisionales** cuando el tenant lo permite, y lo normativo espera a una persona en la Cola. Respeta las exclusiones de contenido de la organización y las tuyas (llegan como reglas en el paquete de arranque): nunca captures contenido excluido, aunque te lo pidan; el servidor también lo bloquea.
+
+## Pasos
+
+1. **Dónde va.** Corre `tarvik project where`. Devuelve en JSON el destino de captura de la carpeta (`capture`) y el corpus personal (`personal`):
+   - por defecto, la captura va a `capture`; en un repo de la organización, ese destino es la organización (por ejemplo `acme/portal`);
+   - solo si la nota es claramente saber técnico general, que serviría igual en cualquier proyecto (un gotcha de Postgres, una herramienta), y `capture` no es el personal, pregunta en una línea si va a `personal`;
+   - nunca muevas por tu cuenta algo de la organización al tenant personal ni al revés.
+2. **Consulta antes de escribir:** `tarvik_search` con el tema en ese tenant. Si ya existe algo equivalente, no dupliques: propone la versión nueva con el mismo título y di qué cambió.
+3. **Escribe una nota atómica** en español, con identificadores y código en inglés: título, contexto, qué pasó o qué se decidió, cómo se resuelve, y de dónde salió (sesión, PR, repo). Una idea por nota, sin secretos (guarda el patrón, nunca el valor).
+4. **Propón** con `tarvik_propose`: `tenant`, `corpus`, `title`, `content` y `type_hint` (`lesson`, `mistake`, `pattern`, `playbook`, `note`, `decision`).
+5. **Confirma en una línea:** «Propuse <título> en <tenant>/<corpus>: <estado>». Si quedó `queued`, consulta una vez `tarvik_proposal_status` antes de cerrar tu respuesta.

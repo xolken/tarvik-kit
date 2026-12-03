@@ -1,0 +1,160 @@
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { saveCredentials } from '../credentials.js';
+import { readProjectMap } from '../projects.js';
+import type { CommandIo } from './io.js';
+import { doctorCommand } from './doctor.js';
+import { exportCommand } from './export.js';
+import { importCommand } from './importKb.js';
+import { projectCommand } from './project.js';
+import { sourceCommand } from './source.js';
+import { statuslineCommand } from './statusline.js';
+import { statusCommand } from './status.js';
+
+describe('tarvik status', () => {
+  it('asks the health of every source of the folder and keeps the totals for the status line', async () => {
+    const health = (awaiting: number) => ({ proposals_awaiting: awaiting, provisionals_expiring: 1, provisionals_expired: 0, open_contradictions: 0, unresolved_links: [], duplicate_titles: [], stale_cards: [], vertex_spend_usd: 1, vertex_ceiling_usd: 10 });
+    const { home, io, calls, lines } = await setup((c) => Response.json(health(c.tenant === 'xolken' ? 2 : 1)));
+    await mkdir(join(home, '.config', 'tarvik'), { recursive: true });
+    const map = { env: 'prod', default: [{ tenant: 'ana', corpus: 'personal' }], paths: [{ prefix: '~/Projects/portal', sources: [{ tenant: 'xolken', corpus: 'portal' }, { tenant: 'ana', corpus: 'personal' }] }] };
+    await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify(map));
+    expect(await statusCommand(io, { env: 'prod', positional: [], flags: {}, switches: [] })).toBe(0);
+    expect(calls.map((c) => [c.tenant, c.url]).sort()).toEqual([['ana', 'https://api.tarvik.co/v1/health-report?corpus=personal'], ['xolken', 'https://api.tarvik.co/v1/health-report?corpus=portal']]);
+    expect(lines.join('\n')).toContain('xolken/portal: 2 en la cola');
+    expect(JSON.parse(await readFile(join(home, '.config', 'tarvik', 'cache', 'prod', 'health.json'), 'utf8'))).toMatchObject({ proposals_awaiting: 3, provisionals_expiring: 2 });
+  });
+});
+
+const FIXTURE = join(import.meta.dirname, '..', '..', 'test', 'fixtures', 'kb');
+const NOW = new Date('2026-12-03T15:00:00.000Z');
+type Call = { url: string; method: string; tenant: string | null; body: unknown };
+
+async function setup(respond: (call: Call) => Response = () => Response.json({})) {
+  const home = await mkdtemp(join(tmpdir(), 'tarvik-cmd-'));
+  await saveCredentials(home, 'prod', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
+  const calls: Call[] = [];
+  const lines: string[] = [];
+  const io: CommandIo = {
+    homeDir: home, cwd: join(home, 'Projects', 'portal'), now: () => NOW, print: (l) => { lines.push(l); },
+    fetch: async (url, init) => {
+      const raw = init?.body;
+      const call = { url: String(url), method: init?.method ?? 'GET', tenant: new Headers(init?.headers).get('tarvik-tenant'), body: typeof raw === 'string' ? JSON.parse(raw) as unknown : raw ?? null };
+      calls.push(call);
+      return respond(call);
+    },
+  };
+  return { home, io, calls, lines };
+}
+const mapFile = async (home: string) => {
+  const path = join(home, 'map.json');
+  await writeFile(path, JSON.stringify({ default: 'personal', folders: { 'projects/atlas': 'atlas' } }));
+  return path;
+};
+
+describe('tarvik import', () => {
+  it('imports in batches with the tenant header, then sends every link and prints the report', async () => {
+    const { home, io, calls, lines } = await setup((c) => (c.url.endsWith('/links')
+      ? Response.json({ linked: 1, unresolved_links: [{ from: 'gotchas/pg-sslmode.md', target: 'nota-que-no-existe' }] })
+      : Response.json({ import_id: 'imp_1', imported: ['x'], skipped: [] })));
+    const code = await importCommand(io, { env: 'prod', positional: [FIXTURE], flags: { tenant: 'ana', map: await mapFile(home), authority: 'Ana Torres', batch: '4' }, switches: [] });
+    expect(code).toBe(0);
+    const batches = calls.filter((c) => c.url.endsWith('/v1/imports'));
+    expect(batches.map((b) => (b.body as { notes: unknown[] }).notes.length)).toEqual([4, 4, 3]);
+    expect(batches.every((b) => b.tenant === 'ana')).toBe(true);
+    expect((batches[1]?.body as { import_id?: string }).import_id).toBe('imp_1');
+    expect(calls.at(-1)?.url).toBe('https://api.tarvik.co/v1/imports/imp_1/links');
+    expect(lines.join('\n')).toContain('nota-que-no-existe');
+  });
+
+  it('dry run lists the notes the policy would skip by path only', async () => {
+    const { home, io, calls, lines } = await setup(() => Response.json({ import_id: 'imp_x', imported: [], skipped: [{ path: 'gotchas/swiftpm.md', reason: 'policy_blocked' }] }));
+    const code = await importCommand(io, { env: 'prod', positional: [FIXTURE], flags: { tenant: 'ana', map: await mapFile(home), authority: 'S' }, switches: ['dry-run'] });
+    expect(code).toBe(0);
+    expect(calls.every((c) => c.url.includes('dry_run=true'))).toBe(true);
+    expect(lines.join('\n')).toContain('gotchas/swiftpm.md · policy_blocked');
+  });
+
+  it('verify exits 1 when a note is not in Tarvik as it is in the KB', async () => {
+    const { home, io } = await setup((c) => Response.json({ import_id: 'imp_x', imported: ['gotchas/swiftpm.md'],
+      skipped: ((c.body as { notes: { path: string }[] }).notes).filter((n) => n.path !== 'gotchas/swiftpm.md').map((n) => ({ path: n.path, reason: 'already_imported' })) }));
+    expect(await importCommand(io, { env: 'prod', positional: [FIXTURE], flags: { tenant: 'ana', map: await mapFile(home), authority: 'S' }, switches: ['verify'] })).toBe(1);
+  });
+
+  it('verify exits 0 when every note is already there', async () => {
+    const { home, io } = await setup((c) => Response.json({ import_id: 'imp_x', imported: [], skipped: ((c.body as { notes: { path: string }[] }).notes).map((n) => ({ path: n.path, reason: 'already_imported' })) }));
+    expect(await importCommand(io, { env: 'prod', positional: [FIXTURE], flags: { tenant: 'ana', map: await mapFile(home), authority: 'S' }, switches: ['verify'] })).toBe(0);
+  });
+});
+
+describe('tarvik project', () => {
+  it('tells the skills where this folder reads from and where captures go', async () => {
+    const { home, io, lines } = await setup();
+    await projectCommand(io, 'add', { env: 'prod', positional: [], flags: { tenant: 'xolken', corpus: 'portal' }, switches: [] });
+    await projectCommand(io, 'where', { env: 'prod', positional: [], flags: {}, switches: [] });
+    expect(JSON.parse(lines.at(-1) ?? '{}')).toEqual({ env: 'prod', mapped: true, sources: [{ tenant: 'xolken', corpus: 'portal' }], capture: { tenant: 'xolken', corpus: 'portal' }, personal: null });
+    expect(home).not.toBe('');
+  });
+
+  it('reads the repo file like the session start does: a partner with no map captures where the repo says (team install)', async () => {
+    const { home, io, lines } = await setup();
+    await mkdir(join(home, 'Projects', 'portal', '.claude'), { recursive: true });
+    await writeFile(join(home, 'Projects', 'portal', '.claude', 'tarvik.json'), '{ "tenant": "xolken", "corpus": "portal" }');
+    await projectCommand(io, 'where', { env: 'prod', positional: [], flags: {}, switches: [] });
+    expect(JSON.parse(lines.at(-1) ?? '{}')).toEqual({ env: 'prod', mapped: true, sources: [{ tenant: 'xolken', corpus: 'portal' }], capture: { tenant: 'xolken', corpus: 'portal' }, personal: null });
+  });
+
+  it('never invents a personal tenant: without a map the default stays empty until --default names one (team install)', async () => {
+    const { home, io } = await setup();
+    await projectCommand(io, 'add', { env: 'prod', positional: [], flags: { tenant: 'xolken', corpus: 'portal' }, switches: [] });
+    expect((await readProjectMap(home))?.default).toEqual([]);
+    await projectCommand(io, 'add', { env: 'prod', positional: [], flags: { tenant: 'xolken', corpus: 'portal', default: 'xolken/xolken' }, switches: [] });
+    expect((await readProjectMap(home))?.default).toEqual([{ tenant: 'xolken', corpus: 'xolken' }]);
+  });
+
+  it('adds, lists and removes the current folder', async () => {
+    const { home, io, lines } = await setup();
+    await projectCommand(io, 'add', { env: 'prod', positional: [], flags: { tenant: 'xolken', corpus: 'portal' }, switches: [] });
+    expect((await readProjectMap(home))?.paths).toEqual([{ prefix: '~/Projects/portal', sources: [{ tenant: 'xolken', corpus: 'portal' }] }]);
+    await projectCommand(io, 'list', { env: 'prod', positional: [], flags: {}, switches: [] });
+    expect(lines.join('\n')).toContain('~/Projects/portal → xolken/portal · captura → xolken/portal');
+    await projectCommand(io, 'remove', { env: 'prod', positional: [], flags: {}, switches: [] });
+    expect((await readProjectMap(home))?.paths).toEqual([]);
+  });
+});
+
+describe('tarvik source add and export', () => {
+  it('uploads a source as multipart with the tenant and prints its id', async () => {
+    const { home, io, calls, lines } = await setup(() => Response.json({ source_id: 'src_9', deduplicated: false }, { status: 201 }));
+    const file = join(home, 'guía.pdf');
+    await writeFile(file, 'pdf');
+    expect(await sourceCommand(io, { env: 'prod', positional: [file], flags: { tenant: 'ana' }, switches: [] })).toBe(0);
+    expect(calls[0]).toMatchObject({ url: 'https://api.tarvik.co/v1/sources', method: 'POST', tenant: 'ana' });
+    expect(lines).toEqual(['src_9']);
+  });
+
+  it('writes the export zip', async () => {
+    const { home, io } = await setup(() => new Response(new Uint8Array([80, 75, 3, 4]), { headers: { 'content-type': 'application/zip' } }));
+    const out = join(home, 'out.zip');
+    expect(await exportCommand(io, { env: 'prod', positional: [], flags: { tenant: 'ana', out }, switches: [] })).toBe(0);
+    expect([...(await readFile(out))]).toEqual([80, 75, 3, 4]);
+  });
+});
+
+describe('tarvik doctor and statusline', () => {
+  it('fails without a session for the environment', async () => {
+    const { io, lines } = await setup();
+    const fresh = await mkdtemp(join(tmpdir(), 'tarvik-empty-'));
+    expect(await doctorCommand({ ...io, homeDir: fresh }, { env: 'qa', positional: [], flags: {}, switches: [] })).toBe(1);
+    expect(lines.join('\n')).toContain('✗ sesión de qa');
+  });
+
+  it('prints one line with the age of the newest copy', async () => {
+    const { home, io, lines } = await setup();
+    await mkdir(join(home, '.config', 'tarvik', 'cache', 'prod', 'ana'), { recursive: true });
+    await writeFile(join(home, '.config', 'tarvik', 'cache', 'prod', 'ana', 'personal.json'), JSON.stringify({ created_at: '2026-12-03T14:57:00.000Z' }));
+    expect(await statuslineCommand(io, { env: 'prod', positional: [], flags: {}, switches: [] })).toBe(0);
+    expect(lines).toEqual(['tvk ● copia 3 min']);
+  });
+});

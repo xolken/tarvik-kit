@@ -1,0 +1,26 @@
+{
+  "name": "@tarvik/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Tarvik on a developer's machine: `tarvik login`, `tarvik logout` and the Claude Code session start hook.",
+  "bin": {
+    "tarvik": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests",
+    "bundle": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --outfile=../plugins/tarvik/bin/tarvik.mjs --log-level=warning \"--banner:js=import { createRequire as __tarvikRequire } from 'node:module'; const require = __tarvikRequire(import.meta.url);\""
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "esbuild": "^0.25.12",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.0"
+  },
+  "dependencies": {
+    "@tarvik/contract": "^1.0.1",
+    "yaml": "^2.9.1"
+  }
+}
