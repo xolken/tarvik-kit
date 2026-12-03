@@ -15,7 +15,7 @@ Con el plugin instalado, cada sesión de Claude Code:
 
 ## Empieza en 3 pasos
 
-Requisitos: [Claude Code](https://claude.com/claude-code), Node.js 22 o superior y una cuenta en [tarvik.co](https://tarvik.co).
+Requisitos: [Claude Code](https://claude.com/claude-code), Node.js 22 o superior y una cuenta con acceso a Tarvik (por ahora, solo por invitación: está en acceso anticipado).
 
 1. Instala el plugin desde Claude Code:
    ```
