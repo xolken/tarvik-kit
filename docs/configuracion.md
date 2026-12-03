@@ -66,10 +66,12 @@ Si el archivo está mal formado, se trata como si no existiera: el arranque nunc
 
 ## Entornos: producción y QA
 
-| Entorno | Web | API y MCP |
+| Entorno | App (login y panel) | API y MCP |
 |---|---|---|
-| `prod` | `https://tarvik.co` | `https://api.tarvik.co` |
-| `qa` | `https://qa.tarvik.co` | `https://qa.api.tarvik.co` |
+| `prod` | `https://app.tarvik.co` | `https://api.tarvik.co` |
+| `qa` | `https://qa.app.tarvik.co` | `https://qa.api.tarvik.co` |
+
+Desde la versión 1.6.0 el kit inicia sesión en `app.tarvik.co`. Las sesiones que abriste antes contra `tarvik.co` siguen sirviendo: no hace falta volver a correr `tarvik login`.
 
 Para usar QA:
 

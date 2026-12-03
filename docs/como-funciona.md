@@ -33,7 +33,7 @@ Las skills y el MCP **nunca escriben conocimiento vigente**:
 | Lo que propone el agente | Cómo entra |
 |---|---|
 | Hechos, errores conocidos y aprendizajes | Como **provisionales** cuando el tenant lo permite: rigen de inmediato, pero vencen si nadie los confirma. |
-| Reglas y decisiones (lo normativo) | Esperan en la **Cola** de tarvik.co a que una persona con autoridad las apruebe. Ahí ve el diff y los conflictos con lo vigente. |
+| Reglas y decisiones (lo normativo) | Esperan en la **Cola** de app.tarvik.co a que una persona con autoridad las apruebe. Ahí ve el diff y los conflictos con lo vigente. |
 
 Cada skill respeta las exclusiones de contenido de la organización y de la persona, que llegan como reglas en el paquete de arranque. El servidor también las aplica.
 
@@ -50,7 +50,7 @@ El hook `Stop` lee el transcript de la sesión **solo en tu máquina**, para con
 
 ## Autenticación
 
-- `tarvik login` usa el flujo de dispositivo de OAuth 2.0 (RFC 8628) contra `tarvik.co`, con la API como recurso.
+- `tarvik login` usa el flujo de dispositivo de OAuth 2.0 (RFC 8628) contra `app.tarvik.co`, con la API como recurso.
 - El token de acceso dura 15 minutos y el cliente lo renueva solo. El de refresco rota en cada uso y dura 30 días.
 - `tarvik logout` revoca el token de refresco en el servidor y borra las credenciales locales.
-- Cada dispositivo y cada agente conectados aparecen en **tarvik.co → Tu cuenta → Agentes y dispositivos**, y se pueden revocar desde ahí.
+- Cada dispositivo y cada agente conectados aparecen en **app.tarvik.co → Tu cuenta → Agentes y dispositivos**, y se pueden revocar desde ahí.
