@@ -62,9 +62,19 @@ Cada nota va al corpus del prefijo de carpeta más largo que coincida, y si ning
 - **Qué se omite.** Las notas con el cuerpo vacío, `_templates/`, `_inbox/`, `_sources/`, y `index.md` y `dashboard.md` en la raíz.
 - **Repetir es seguro.** Lo que ya está importado se omite, así que puedes repetir la importación.
 
+## Otros agentes
+
+| Comando | Qué hace |
+|---|---|
+| `tarvik install codex` | Configura Codex CLI: skills, hooks de arranque y cierre, y el MCP. |
+| `tarvik install opencode` | Configura OpenCode: skills, plugin de contexto y recordatorio, y el MCP. |
+| `tarvik mcp [--tenant <t>]` | Servidor MCP por stdio que reenvía al MCP de Tarvik con tu sesión del CLI. Lo lanzan los agentes; no se usa a mano. |
+
+Ver [otros-agentes.md](otros-agentes.md).
+
 ## El comando `tarvik` fuera de Claude Code
 
-Dentro de Claude Code, el plugin pone `tarvik` en el `PATH` de los comandos `!`. Para usarlo en tu terminal, apunta un alias al binario del marketplace:
+La forma recomendada es instalar el cliente con `npm install -g @tarvik/cli`. Sin él, dentro de Claude Code el plugin pone `tarvik` en el `PATH` de los comandos `!`, y para tu terminal puedes apuntar un alias al binario del marketplace:
 
 ```sh
 alias tarvik="$HOME/.claude/plugins/marketplaces/xolken-tarvik/plugins/tarvik/bin/tarvik"

@@ -11,9 +11,9 @@
     "client"
   ],
   "scripts": {
-    "typecheck": "npm run typecheck -w @tarvik/client",
-    "test": "npm test -w @tarvik/client",
-    "bundle": "npm run bundle -w @tarvik/client",
+    "typecheck": "npm run typecheck -w @tarvik/cli",
+    "test": "npm test -w @tarvik/cli",
+    "bundle": "npm run bundle -w @tarvik/cli",
     "check": "npm run typecheck && npm test && npm run bundle && git diff --exit-code plugins/tarvik/bin"
   }
 }

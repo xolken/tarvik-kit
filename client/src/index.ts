@@ -13,7 +13,13 @@ import { deleteCredentials, readCredentials, saveCredentials, type Env } from '.
 import { spawn } from 'node:child_process';
 import { refreshCaches, runSessionStartHook } from './hook.js';
 import { runStopHook } from './stopHook.js';
-import { login, logout, type ClientIo } from './login.js';
+import { BASE_URLS, freshAccessToken, login, logout, type ClientIo } from './login.js';
+import { runMcpBridge } from './mcpBridge.js';
+import { install } from './install.js';
+import { spawn as spawnChild } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createInterface } from 'node:readline';
 
 const HOOK_TIMEOUT_MS = 3000; // aligned with the API's latency target (RES-025)
 const REFRESH_TIMEOUT_MS = 30_000; // the background refresh can wait for a cold start
@@ -91,6 +97,33 @@ async function main(): Promise<number> {
     // RES-041: never fails a stop; the worst case is no reminder.
     const out = await runStopHook(await hookInput(), { homeDir: homedir(), env: process.env, now: () => new Date() }).catch(() => '');
     if (out !== '') process.stdout.write(out);
+    return 0;
+  }
+  if (args.command === 'install') {
+    const home = homedir();
+    return install({
+      homeDir: home, env: process.env, print: io.print,
+      // The skills ship next to the bundle: plugins/tarvik/skills for the plugin, skills/ in the npm package.
+      skillsDir: join(dirname(fileURLToPath(import.meta.url)), '..', 'skills'),
+      run: (command, cmdArgs) => new Promise((resolve) => {
+        const child = spawnChild(command, cmdArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+        let output = '';
+        child.stdout.on('data', (d) => { output += String(d); });
+        child.stderr.on('data', (d) => { output += String(d); });
+        child.on('error', () => { resolve(null); });
+        child.on('close', (code) => { resolve({ code: code ?? 1, output }); });
+      }),
+      loggedIn: async () => (await readCredentials(home, 'prod')) !== null,
+    }, args.harness).catch((error: unknown) => { process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`); return 1; });
+  }
+  if (args.command === 'mcp') {
+    // RES-055: stdout carries only JSON-RPC; anything else goes to stderr.
+    await runMcpBridge({
+      lines: createInterface({ input: process.stdin, crlfDelay: Infinity }),
+      write: (line) => { process.stdout.write(`${line}\n`); },
+      fetch: (url, init) => fetch(url, init),
+      token: async () => { const t = await freshAccessToken(args.env, io); return t.ok ? t.token : null; },
+    }, `${BASE_URLS[args.env].api}/mcp`, args.env, args.tenant);
     return 0;
   }
   if (args.command === 'logout') { await logout(args.env, io); io.print('Sesión de Tarvik cerrada.'); return 0; }

@@ -1,10 +1,10 @@
-# Kit de Tarvik para Claude Code
+# Kit de Tarvik
 
 [![ci](https://github.com/xolken/tarvik-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/xolken/tarvik-kit/actions/workflows/ci.yml)
 [![licencia MIT](https://img.shields.io/badge/licencia-MIT-blue.svg)](LICENSE)
 [![@tarvik/contract](https://img.shields.io/npm/v/@tarvik/contract?label=%40tarvik%2Fcontract)](https://www.npmjs.com/package/@tarvik/contract)
 
-[Tarvik](https://tarvik.co) es la memoria gobernada para personas, equipos y sus agentes de IA: las reglas, las decisiones y lo aprendido viven en un solo lugar, con quién lo aprobó y desde cuándo rige. Este kit la lleva a Claude Code.
+[Tarvik](https://tarvik.co) es la memoria gobernada para personas, equipos y sus agentes de IA: las reglas, las decisiones y lo aprendido viven en un solo lugar, con quién lo aprobó y desde cuándo rige. Este kit la lleva a Claude Code y, con el CLI de npm [`@tarvik/cli`](https://www.npmjs.com/package/@tarvik/cli), a Codex y OpenCode ([otros agentes](docs/otros-agentes.md)).
 
 Con el plugin instalado, cada sesión de Claude Code:
 
@@ -42,13 +42,14 @@ Si el repo ya trae `.claude/tarvik.json`, la próxima sesión arranca con sus re
 | Hook `Stop` | Al cerrar un turno largo, le recuerda al agente que evalúe si hay algo que capturar: una vez y, después, como mucho cada 40 herramientas sin capturas. |
 | 6 skills | `tarvik-capture`, `tarvik-rule`, `tarvik-ingest`, `tarvik-promote`, `tarvik-recall` y `tarvik-status`. |
 | MCP `tarvik` | Las herramientas para leer y proponer en Tarvik (`https://api.tarvik.co/mcp`). |
-| CLI `tarvik` | Inicio de sesión, mapa de proyectos, importación, exportación y diagnóstico. Viene empaquetado en el plugin, sin `npm install`. |
+| CLI `tarvik` | Inicio de sesión, mapa de proyectos, importación, exportación, diagnóstico, `tarvik mcp` (puente al MCP con tu sesión) y `tarvik install` para otros agentes. Viene empaquetado en el plugin, sin `npm install`, y también se publica como `@tarvik/cli`. |
 
 Lo que dices y lo que hace cada skill: [docs/skills-y-mcp.md](docs/skills-y-mcp.md).
 
 ## Documentación
 
 - [Instalación, actualización y desinstalación](docs/instalacion.md)
+- [Tarvik en otros agentes: Codex, OpenCode y niveles de soporte](docs/otros-agentes.md)
 - [Configuración: `.claude/tarvik.json`, el mapa de proyectos y QA](docs/configuracion.md)
 - [Referencia del CLI `tarvik`](docs/comandos.md)
 - [Skills y MCP](docs/skills-y-mcp.md)

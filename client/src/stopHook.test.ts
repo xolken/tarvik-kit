@@ -121,3 +121,23 @@ describe('Stop hook: capture reminder (RES-041)', () => {
     expect(await readdir(join(home, '.config', 'tarvik', 'reminders'))).toEqual(['ses-1']);
   });
 });
+
+describe('Stop hook in Codex (RES-055)', () => {
+  // Codex writes its rollout as `{timestamp, type, payload}` lines: the person's prompt is an `event_msg/user_message`.
+  const codexPrompt = (text: string) => ({ type: 'event_msg', payload: { type: 'user_message', message: text } });
+  const codexCall = (name = 'shell') => ({ type: 'response_item', payload: { type: 'function_call', name, arguments: '{}', call_id: 'c' } });
+  const codexOutput = () => ({ type: 'response_item', payload: { type: 'function_call_output', call_id: 'c', output: 'ok' } });
+  const codexCalls = (n: number, name?: string) => Array.from({ length: n }, () => [codexCall(name), codexOutput()]).flat();
+
+  it('reminds after a long Codex turn', async () => {
+    const { io, input } = await setup([codexPrompt('arregla'), ...codexCalls(MIN_TOOL_CALLS)]);
+    expect(JSON.parse(await runStopHook(input(), io))).toEqual({ decision: 'block', reason: CAPTURE_REMINDER });
+  });
+
+  it('counts only since the last Codex prompt and stays quiet after a proposal', async () => {
+    const short = await setup([codexPrompt('a'), ...codexCalls(MIN_TOOL_CALLS), codexPrompt('b'), ...codexCalls(2)]);
+    expect(await runStopHook(short.input(), short.io)).toBe('');
+    const proposed = await setup([codexPrompt('a'), ...codexCalls(MIN_TOOL_CALLS - 1), codexCall('mcp__tarvik__tarvik_propose')]);
+    expect(await runStopHook(proposed.input(), proposed.io)).toBe('');
+  });
+});

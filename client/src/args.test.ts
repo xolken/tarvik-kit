@@ -32,3 +32,11 @@ describe('parseArgs', () => {
     expect(parseArgs(['deploy'])).toMatchObject({ ok: false });
   });
 });
+
+describe('tarvik mcp (RES-055)', () => {
+  it('takes the environment and an optional tenant', () => {
+    expect(parseArgs(['mcp'])).toEqual({ ok: true, command: 'mcp', env: 'prod', tenant: null });
+    expect(parseArgs(['mcp', '--env', 'qa', '--tenant', 'xolken'])).toEqual({ ok: true, command: 'mcp', env: 'qa', tenant: 'xolken' });
+    expect(parseArgs(['mcp', '--tenant', 'No Vale']).ok).toBe(false);
+  });
+});
