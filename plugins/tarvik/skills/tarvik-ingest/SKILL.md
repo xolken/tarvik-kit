@@ -13,5 +13,5 @@ Nunca escribes vigente: cada nota destilada es una propuesta. Respeta las exclus
 1. **Revisa el archivo:** que no caiga en una exclusión y que no traiga secretos. Si los trae, no lo subas y dilo.
 2. **Sube el original:** `tarvik source add <archivo> --tenant <t>` devuelve un `src_…`.
 3. **Lee y destila:** una nota por idea (decisión, error, patrón, procedimiento), en español, con el contexto mínimo para entenderla sola.
-4. **Propón cada nota** con `tarvik_propose`: `tenant`, `corpus`, `title`, `content`, `type_hint`, `source_id` (el `src_…`) y `source_section` (la sección o página del original).
+4. **Propón cada nota** solo en corpus de «Corpus disponibles» o de `tarvik_corpus_list` (si falta el destino, ofrece crearlo con `tarvik_corpus_create`; nunca inventes un nombre) con `tarvik_propose`: `tenant`, `corpus`, `title`, `content`, `type_hint`, `source_id` (el `src_…`) y `source_section` (la sección o página del original).
 5. **Reporta:** cuántas notas propusiste, en qué tenant y corpus, y el estado de cada una.
