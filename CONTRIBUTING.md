@@ -51,8 +51,17 @@ Para probar el plugin local en Claude Code:
 
 ## Publicar una versión
 
-1. Sube `version` en `plugins/tarvik/.claude-plugin/plugin.json` según [SemVer](https://semver.org/lang/es/).
+1. Sube `version` en `plugins/tarvik/.claude-plugin/plugin.json` y en `client/package.json` (la misma) según [SemVer](https://semver.org/lang/es/).
 2. Haz merge a `main` con la CI en verde.
 3. Crea el tag `vX.Y.Z` en ese commit (`git tag v1.4.0 && git push origin v1.4.0`). La CI comprueba que el tag coincide con la versión del plugin.
 
 Quien tenga el plugin instalado recibe la versión nueva con `/plugin marketplace update xolken-tarvik`.
+
+### `@tarvik/cli` en npm
+
+- Desde la etiqueta, `publish-cli.yml` publica `client/` como `@tarvik/cli`, con la misma versión del plugin y por *trusted publishing* (sin token).
+- `scripts/prepare-cli.mjs` copia en el paquete el bundle del plugin y las skills. Falla si la versión del paquete no coincide con la del plugin.
+- **Primera publicación, a mano y una sola vez** (npm exige que el paquete exista antes de configurar el *trusted publisher*):
+  1. `npm login` con la cuenta de la organización `tarvik`;
+  2. `cd client && npm publish --access public`;
+  3. en npmjs.com → `@tarvik/cli` → *Settings* → *Trusted publisher*: GitHub Actions, repo `xolken/tarvik-kit`, workflow `publish-cli.yml`.

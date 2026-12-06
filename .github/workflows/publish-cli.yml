@@ -1,0 +1,42 @@
+# Publishes @tarvik/cli to npm on a release tag vX.Y.Z (RES-055): the same client the Claude Code plugin carries, for every other
+# harness. Trusted publishing (OIDC): no token is stored anywhere. The tag must match the plugin version (checked by ci.yml too).
+name: publish-cli
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # npm trusted publishing (OIDC); no provenance: npm signs it only for public source repos
+
+concurrency:
+  group: publish-cli
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@^11.5.1 # trusted publishing needs npm 11.5.1 or later
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - name: Publish only a version npm does not have yet
+        working-directory: client
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if ! npm view "@tarvik/cli" name >/dev/null 2>&1; then
+            echo "::notice::@tarvik/cli is not on npm yet: the first publish is by hand (CONTRIBUTING.md), then trusted publishing takes over"; exit 0
+          fi
+          if npm view "@tarvik/cli@${version}" version >/dev/null 2>&1; then
+            echo "@tarvik/cli@${version} is already published"; exit 0
+          fi
+          npm publish --access public --provenance=false

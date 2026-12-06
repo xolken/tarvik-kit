@@ -7446,6 +7446,274 @@ function defaultCapture(sources, personal) {
   return sources.find((s) => s.tenant !== null && s.tenant !== personal) ?? sources[0] ?? null;
 }
 
+// src/install.ts
+import { cp, mkdir as mkdir3, readdir as readdir2, readFile as readFile4, rm as rm3, writeFile as writeFile3 } from "node:fs/promises";
+import { join as join4 } from "node:path";
+
+// src/stopHook.ts
+import { mkdir as mkdir2, readdir, readFile as readFile3, rm as rm2, stat, writeFile as writeFile2 } from "node:fs/promises";
+import { join as join3 } from "node:path";
+var CAPTURE_REMINDER = "Antes de cerrar, eval\xFAa con el criterio de `tarvik-capture` si este trabajo dej\xF3 algo que valga recordar (un bug con causa no obvia, una decisi\xF3n con alternativas, una configuraci\xF3n dif\xEDcil de encontrar). Si s\xED, capt\xFAralo; si no, termina sin mencionarlo.";
+var MIN_TOOL_CALLS = 8;
+var SEGMENT_TOOL_CALLS = 40;
+var MARKER_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
+var SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+var field = (value, key) => typeof value === "object" && value !== null ? Reflect.get(value, key) : void 0;
+var remindersDir = (home) => join3(configDir(home), "reminders");
+var isProposal = (name) => typeof name === "string" && name.endsWith("tarvik_propose");
+async function runStopHook(input, io) {
+  try {
+    if (io.env["TARVIK_CAPTURE_REMINDER"] === "0" || field(input, "stop_hook_active") === true) return "";
+    const sessionId = field(input, "session_id");
+    const transcript = field(input, "transcript_path");
+    if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId) || typeof transcript !== "string") return "";
+    const lines = (await readFile3(transcript, "utf8")).split("\n");
+    const turn = lastTurn(lines);
+    if (turn.toolCalls < MIN_TOOL_CALLS || turn.proposed) return "";
+    const marker = join3(remindersDir(io.homeDir), sessionId);
+    const reminded = await readMarker(marker);
+    const session = sessionCalls(lines);
+    if (reminded !== null) {
+      if (session.toolCalls - reminded < SEGMENT_TOOL_CALLS) return "";
+      if (session.atLastProposal !== null && session.toolCalls - session.atLastProposal < SEGMENT_TOOL_CALLS) return "";
+    }
+    await mkdir2(remindersDir(io.homeDir), { recursive: true, mode: 448 });
+    await writeFile2(marker, JSON.stringify({ at: io.now().toISOString(), toolCalls: session.toolCalls }));
+    await pruneMarkers(io);
+    return JSON.stringify({ decision: "block", reason: CAPTURE_REMINDER });
+  } catch {
+    return "";
+  }
+}
+async function readMarker(path) {
+  let text;
+  try {
+    text = await readFile3(path, "utf8");
+  } catch {
+    return null;
+  }
+  try {
+    const calls = field(JSON.parse(text), "toolCalls");
+    return typeof calls === "number" && Number.isFinite(calls) ? calls : 0;
+  } catch {
+    return 0;
+  }
+}
+function classify(line) {
+  let entry;
+  try {
+    entry = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (field(entry, "isSidechain") === true || field(entry, "isMeta") === true) return null;
+  const type = field(entry, "type");
+  if (type === "user") return isPrompt(field(field(entry, "message"), "content")) ? { kind: "prompt" } : null;
+  if (type === "assistant") {
+    const content = field(field(entry, "message"), "content");
+    const uses = Array.isArray(content) ? content.filter((block) => field(block, "type") === "tool_use") : [];
+    return uses.length > 0 ? { kind: "tools", names: uses.map((block) => field(block, "name")) } : null;
+  }
+  const payload = field(entry, "payload");
+  const kind = field(payload, "type");
+  if (type === "event_msg" && kind === "user_message") return { kind: "prompt" };
+  if (type === "response_item" && typeof kind === "string" && kind.endsWith("_call")) return { kind: "tools", names: [field(payload, "name") ?? kind] };
+  return null;
+}
+function lastTurn(lines) {
+  const turn = { toolCalls: 0, proposed: false };
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = classify(lines[i] ?? "");
+    if (line === null) continue;
+    if (line.kind === "prompt") return turn;
+    turn.toolCalls += line.names.length;
+    if (line.names.some(isProposal)) turn.proposed = true;
+  }
+  return turn;
+}
+function sessionCalls(lines) {
+  const session = { toolCalls: 0, atLastProposal: null };
+  for (const raw of lines) {
+    if (!raw.includes('"tool_use"') && !raw.includes('_call"')) continue;
+    const line = classify(raw);
+    if (line?.kind !== "tools") continue;
+    for (const name of line.names) {
+      session.toolCalls += 1;
+      if (isProposal(name)) session.atLastProposal = session.toolCalls;
+    }
+  }
+  return session;
+}
+function isPrompt(content) {
+  if (typeof content === "string") return true;
+  return Array.isArray(content) && content.some((b) => field(b, "type") === "text") && !content.some((b) => field(b, "type") === "tool_result");
+}
+async function pruneMarkers(io) {
+  const dir = remindersDir(io.homeDir);
+  for (const name of await readdir(dir)) {
+    const path = join3(dir, name);
+    const { mtimeMs } = await stat(path);
+    if (io.now().getTime() - mtimeMs > MARKER_TTL_MS) await rm2(path, { force: true });
+  }
+}
+
+// src/harness/opencodePlugin.ts
+var OPENCODE_PLUGIN = `// Written by \`tarvik install opencode\` (@tarvik/cli). Reinstall to update it; local edits are overwritten.
+import { spawn } from 'node:child_process';
+
+const REMINDER = ${JSON.stringify(CAPTURE_REMINDER)};
+const FIRST = ${MIN_TOOL_CALLS};
+const NEXT = ${SEGMENT_TOOL_CALLS};
+
+const sessionOf = (event) => event?.sessionID ?? event?.properties?.sessionID ?? event?.data?.sessionID ?? event?.session?.id;
+const toolOf = (event) => String(event?.tool ?? event?.properties?.tool ?? event?.data?.tool ?? '');
+
+export function runTarvik(args, input, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    let out = '';
+    let child;
+    try { child = spawn('tarvik', args, { stdio: ['pipe', 'pipe', 'ignore'] }); } catch { resolve(''); return; }
+    const timer = setTimeout(() => { child.kill(); resolve(''); }, timeoutMs);
+    child.stdout.on('data', (d) => { out += d; });
+    child.on('error', () => { clearTimeout(timer); resolve(''); });
+    child.on('close', () => { clearTimeout(timer); resolve(out); });
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(JSON.stringify(input));
+  });
+}
+
+export async function contextFor(cwd, run = runTarvik) {
+  try { return JSON.parse(await run(['hook', 'session-start'], { cwd, hook_event_name: 'SessionStart', source: 'startup' })).hookSpecificOutput?.additionalContext ?? ''; }
+  catch { return ''; }
+}
+
+export function createTarvikPlugin(run = runTarvik, env = process.env) {
+  return {
+    id: 'tarvik',
+    async setup(ctx) {
+      const cwd = ctx.location.directory;
+      const contexts = new Map();
+      const segments = new Map(); // sessionID -> { calls, proposed, reminded }
+      const inject = async (event) => {
+        if (!contexts.has(event.sessionID)) contexts.set(event.sessionID, contextFor(cwd, run));
+        const text = await contexts.get(event.sessionID);
+        if (text) event.system.push({ type: 'text', text: '<tarvik-context>\\n' + text + '\\n</tarvik-context>' });
+      };
+      for (const name of ['context', 'compaction', 'generate']) await ctx.session.hook(name, inject);
+      if (env.TARVIK_CAPTURE_REMINDER === '0') return undefined;
+      await ctx.tool.hook('execute.after', (event) => {
+        const id = sessionOf(event);
+        if (id === undefined) return;
+        const segment = segments.get(id) ?? { calls: 0, proposed: false, reminded: false };
+        segment.calls += 1;
+        if (toolOf(event).endsWith('tarvik_propose')) segment.proposed = true;
+        segments.set(id, segment);
+      });
+      const controller = new AbortController();
+      void (async () => {
+        try {
+          for await (const event of ctx.event.subscribe({ types: ['session.idle'], signal: controller.signal })) {
+            const id = sessionOf(event);
+            const segment = id === undefined ? undefined : segments.get(id);
+            if (segment === undefined) continue;
+            if (segment.proposed) { segments.set(id, { calls: 0, proposed: false, reminded: segment.reminded }); continue; }
+            if (segment.calls < (segment.reminded ? NEXT : FIRST)) continue;
+            segments.set(id, { calls: 0, proposed: false, reminded: true });
+            await ctx.session.prompt({ sessionID: id, text: REMINDER }).catch(() => undefined);
+          }
+        } catch { /* the stream ended: no more reminders in this server */ }
+      })();
+      return () => controller.abort();
+    },
+  };
+}
+
+export default createTarvikPlugin();
+`;
+
+// src/install.ts
+var HARNESSES = ["codex", "opencode"];
+var HOOK_COMMAND = /^tarvik hook /;
+async function readJson(path) {
+  try {
+    return JSON.parse(await readFile4(path, "utf8"));
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+    throw new Error(`No pude leer ${path}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+async function installSkills(io) {
+  const target = join4(io.homeDir, ".agents", "skills");
+  await mkdir3(target, { recursive: true });
+  const names = (await readdir2(io.skillsDir, { withFileTypes: true })).filter((d) => d.isDirectory() && d.name.startsWith("tarvik-")).map((d) => d.name).sort();
+  for (const name of names) {
+    await rm3(join4(target, name), { recursive: true, force: true });
+    await cp(join4(io.skillsDir, name), join4(target, name), { recursive: true });
+  }
+  return names;
+}
+function withTarvikHooks(file, wanted) {
+  const base = file ?? {};
+  const hooks = {};
+  for (const [event, groups] of Object.entries(base.hooks ?? {})) {
+    const kept = groups.map((g) => ({ ...g, hooks: (g.hooks ?? []).filter((h) => !HOOK_COMMAND.test(h.command ?? "")) })).filter((g) => g.hooks.length > 0);
+    if (kept.length > 0) hooks[event] = kept;
+  }
+  for (const [event, group] of Object.entries(wanted)) hooks[event] = [...hooks[event] ?? [], group];
+  return { ...base, hooks };
+}
+async function installCodex(io) {
+  const codexHome = io.env["CODEX_HOME"] ?? join4(io.homeDir, ".codex");
+  const path = join4(codexHome, "hooks.json");
+  const merged = withTarvikHooks(await readJson(path), {
+    SessionStart: { matcher: "startup|resume|clear|compact", hooks: [{ type: "command", command: "tarvik hook session-start", timeout: 10 }] },
+    Stop: { hooks: [{ type: "command", command: "tarvik hook stop", timeout: 5 }] }
+  });
+  await mkdir3(codexHome, { recursive: true });
+  await writeFile3(path, `${JSON.stringify(merged, null, 2)}
+`);
+  io.print(`Hooks de arranque y cierre en ${path}.`);
+  const steps = ["Abre Codex y aprueba los dos hooks de Tarvik con `/hooks`: Codex no ejecuta un hook nuevo hasta que lo apruebas."];
+  await io.run("codex", ["mcp", "remove", "tarvik"]);
+  const added = await io.run("codex", ["mcp", "add", "tarvik", "--", "tarvik", "mcp"]);
+  if (added?.code === 0) io.print("MCP `tarvik` en Codex, con tu sesi\xF3n del CLI (`tarvik mcp`).");
+  else steps.push("Registra el MCP: `codex mcp add tarvik -- tarvik mcp`.");
+  return steps;
+}
+async function installOpencode(io) {
+  const dir = join4(io.homeDir, ".config", "opencode");
+  const plugin = join4(dir, "plugins", "tarvik", "index.js");
+  await mkdir3(join4(dir, "plugins", "tarvik"), { recursive: true });
+  await writeFile3(plugin, OPENCODE_PLUGIN);
+  io.print(`Plugin de contexto y recordatorio de captura en ${plugin}.`);
+  const steps = [];
+  const configs = await Promise.all(["opencode.jsonc", "opencode.json"].map((f) => readFile4(join4(dir, f), "utf8").catch(() => "")));
+  if (configs.some((text) => /"tarvik"\s*:/.test(text))) {
+    io.print("OpenCode ya tiene un MCP llamado `tarvik`: lo dejo como est\xE1.");
+  } else {
+    const added = await io.run("opencode", ["mcp", "add", "tarvik", "--global", "--", "tarvik", "mcp"]);
+    if (added?.code === 0) io.print("MCP `tarvik` en OpenCode, con tu sesi\xF3n del CLI (`tarvik mcp`).");
+    else steps.push("Registra el MCP: `opencode mcp add tarvik --global -- tarvik mcp`.");
+  }
+  if (configs.some((text) => text.includes("tarvik-kit/plugins/tarvik/skills"))) {
+    steps.push("Tu configuraci\xF3n de OpenCode tambi\xE9n carga las skills desde una copia del repo `tarvik-kit`: quita esa ruta de `skills` para no tenerlas dos veces.");
+  }
+  steps.push("Reinicia OpenCode para que cargue el plugin.");
+  return steps;
+}
+async function install(io, harness) {
+  const skills = await installSkills(io);
+  io.print(`Skills en ${join4(io.homeDir, ".agents", "skills")}: ${skills.join(", ")}.`);
+  const steps = harness === "codex" ? await installCodex(io) : await installOpencode(io);
+  if (!await io.loggedIn()) steps.unshift("Inicia sesi\xF3n: `tarvik login`.");
+  io.print("");
+  io.print(steps.length === 0 ? "Listo." : "Falta:");
+  steps.forEach((step, i) => {
+    io.print(`${i + 1}. ${step}`);
+  });
+  return 0;
+}
+
 // src/args.ts
 var GENERIC = {
   "project add": "project:add",
@@ -7463,6 +7731,8 @@ var SWITCHES = /* @__PURE__ */ new Set(["dry-run", "verify", "json"]);
 var USAGE = [
   "Uso: tarvik login|logout [--env qa|prod]",
   "tarvik hook session-start|stop",
+  "tarvik mcp [--tenant <t>]",
+  "tarvik install codex|opencode",
   "tarvik project add|list|remove",
   "tarvik source add <archivo> --tenant <t>",
   "tarvik import <carpeta> --tenant <t> --map <map.json> --authority <texto> [--dry-run|--verify]",
@@ -7472,7 +7742,7 @@ var USAGE = [
   "tarvik doctor"
 ].join("  \xB7  ");
 function commandOf(first, second) {
-  if (first === "login" || first === "logout") return first;
+  if (first === "login" || first === "logout" || first === "mcp") return first;
   if (first === "hook" && second === "session-start") return "hook:session-start";
   if (first === "hook" && second === "stop") return "hook:stop";
   if (first === "hook" && second === "refresh") return "hook:refresh";
@@ -7483,12 +7753,20 @@ var valueOf = (argv, name) => {
   return at === -1 ? void 0 : argv[at + 1];
 };
 function parseArgs(argv) {
+  if (argv[0] === "install") {
+    const harness = HARNESSES.find((h) => h === argv[1]);
+    return harness === void 0 ? { ok: false, message: `Harness: ${HARNESSES.join(" | ")}. ${USAGE}` } : { ok: true, command: "install", env: "prod", harness };
+  }
   const generic = GENERIC[`${argv[0] ?? ""} ${argv[1] ?? ""}`] ?? GENERIC[argv[0] ?? ""];
   if (generic !== void 0) return parseGeneric(generic, argv.slice(generic.includes(":") ? 2 : 1));
   const command = commandOf(argv[0], argv[1]);
   if (command === null) return { ok: false, message: USAGE };
   const env = valueOf(argv, "--env") ?? "prod";
   if (env !== "qa" && env !== "prod") return { ok: false, message: USAGE };
+  if (command === "mcp") {
+    const tenant = valueOf(argv, "--tenant") ?? null;
+    return tenant === null || SLUG.test(tenant) ? { ok: true, command, env, tenant } : { ok: false, message: USAGE };
+  }
   if (command === "hook:refresh") {
     const sources = parseSources(valueOf(argv, "--sources") ?? "[]");
     return sources === null ? { ok: false, message: USAGE } : { ok: true, command, env, sources };
@@ -7629,7 +7907,7 @@ async function doctorCommand(io, args) {
 }
 
 // src/commands/export.ts
-import { writeFile as writeFile2 } from "node:fs/promises";
+import { writeFile as writeFile4 } from "node:fs/promises";
 
 // src/commands/io.ts
 async function apiFetch(io, env, tenant, path, init = {}) {
@@ -7658,13 +7936,13 @@ async function exportCommand(io, args) {
     io.print(`No se export\xF3: ${res.status}`);
     return 1;
   }
-  await writeFile2(out, new Uint8Array(await res.arrayBuffer()), { mode: 384 });
+  await writeFile4(out, new Uint8Array(await res.arrayBuffer()), { mode: 384 });
   io.print(`Exportaci\xF3n guardada en ${out}.`);
   return 0;
 }
 
 // src/commands/importKb.ts
-import { readFile as readFile4 } from "node:fs/promises";
+import { readFile as readFile6 } from "node:fs/promises";
 
 // src/kb/mapping.ts
 var TYPE_BY_KB = { gotcha: "mistake", pattern: "pattern", tool: "playbook", decision: "decision" };
@@ -7711,20 +7989,20 @@ function mapVault(notes, map) {
 
 // src/kb/vault.ts
 var import_yaml = __toESM(require_dist(), 1);
-import { readdir, readFile as readFile3 } from "node:fs/promises";
-import { join as join3, relative } from "node:path";
+import { readdir as readdir3, readFile as readFile5 } from "node:fs/promises";
+import { join as join5, relative } from "node:path";
 var FRONT_MATTER = /^---\n([\s\S]*?)\n---\n?/;
 var SKIPPED_DIRS = /* @__PURE__ */ new Set(["_templates", "_inbox", "_sources"]);
 var SKIPPED_ROOT_FILES = /* @__PURE__ */ new Set(["index.md", "dashboard.md"]);
 var KNOWLEDGE_IN_SYSTEM = "_system/rules";
 async function readVault(root) {
   const paths = (await walk(root, root)).sort();
-  return Promise.all(paths.map(async (path) => parseNote(path, await readFile3(join3(root, path), "utf8"))));
+  return Promise.all(paths.map(async (path) => parseNote(path, await readFile5(join5(root, path), "utf8"))));
 }
 async function walk(root, dir) {
-  const entries = await readdir(dir, { withFileTypes: true });
+  const entries = await readdir3(dir, { withFileTypes: true });
   const nested = await Promise.all(entries.map(async (entry) => {
-    const full = join3(dir, entry.name);
+    const full = join5(dir, entry.name);
     const path = relative(root, full);
     if (entry.isDirectory()) return isKnowledgeDir(path, entry.name) ? walk(root, full) : [];
     return entry.name.endsWith(".md") && !SKIPPED_ROOT_FILES.has(path) && isKnowledgeFile(path) ? [path] : [];
@@ -7759,7 +8037,7 @@ async function importCommand(io, args) {
     io.print("Uso: tarvik import <carpeta> --tenant <t> --map <map.json> --authority <texto> [--dry-run|--verify]");
     return 2;
   }
-  const map = JSON.parse(await readFile4(mapPath, "utf8"));
+  const map = JSON.parse(await readFile6(mapPath, "utf8"));
   const notes = mapVault(await readVault(dir), map);
   const dryRun = args.switches.includes("dry-run") || args.switches.includes("verify");
   const size = Number(args.flags["batch"] ?? DEFAULT_BATCH);
@@ -7810,12 +8088,12 @@ async function sendLinks(io, args, tenant, importId, notes, skipped) {
 }
 
 // src/commands/project.ts
-import { mkdir as mkdir3, writeFile as writeFile4 } from "node:fs/promises";
+import { mkdir as mkdir5, writeFile as writeFile6 } from "node:fs/promises";
 import { dirname as dirname2 } from "node:path";
 
 // src/hook.ts
-import { access, mkdir as mkdir2, readFile as readFile5, rename, writeFile as writeFile3 } from "node:fs/promises";
-import { dirname, join as join4 } from "node:path";
+import { access, mkdir as mkdir4, readFile as readFile7, rename, writeFile as writeFile5 } from "node:fs/promises";
+import { dirname, join as join6 } from "node:path";
 
 // src/render.ts
 var MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
@@ -7886,7 +8164,7 @@ var FRESH_MS = 24 * 60 * 60 * 1e3;
 var NO_TENANT = "_";
 var PRECEDENCE = "Si una regla de la organizaci\xF3n y una personal chocan, gana la de la organizaci\xF3n; las personales solo pueden agregar exigencias.";
 var RULES_OVER_BUDGET = "\u26A0 Las reglas vigentes no caben en el presupuesto de la sesi\xF3n: llegan completas, pero sin fichas del proyecto.";
-var cachePath = (home, env, tenant, corpus) => join4(configDir(home), "cache", env, tenant ?? NO_TENANT, `${corpus}.json`);
+var cachePath = (home, env, tenant, corpus) => join6(configDir(home), "cache", env, tenant ?? NO_TENANT, `${corpus}.json`);
 var loginCommand = (env) => env === "prod" ? "tarvik login" : `tarvik login --env ${env}`;
 var label = (s) => s.tenant === null ? s.corpus : `${s.tenant}/${s.corpus}`;
 async function findRepoConfig(cwd) {
@@ -7895,9 +8173,9 @@ async function findRepoConfig(cwd) {
 }
 async function findConfig(cwd) {
   for (let dir = cwd; ; dir = dirname(dir)) {
-    const raw = await readFile5(join4(dir, ".claude", "tarvik.json"), "utf8").catch(() => null);
+    const raw = await readFile7(join6(dir, ".claude", "tarvik.json"), "utf8").catch(() => null);
     if (raw !== null) return parseConfig(raw);
-    const isRepoRoot = await access(join4(dir, ".git")).then(() => true, () => false);
+    const isRepoRoot = await access(join6(dir, ".git")).then(() => true, () => false);
     if (isRepoRoot || dirname(dir) === dir) return null;
   }
 }
@@ -7945,7 +8223,7 @@ async function unauthorized(res) {
   return Array.isArray(tenants) ? { kind: "tenant_required", tenants: tenants.map(String) } : { kind: "unauthenticated" };
 }
 async function readCache(home, env, source) {
-  const raw = await readFile5(cachePath(home, env, source.tenant, source.corpus), "utf8").catch(() => null);
+  const raw = await readFile7(cachePath(home, env, source.tenant, source.corpus), "utf8").catch(() => null);
   if (raw === null) return null;
   try {
     const parsed = JSON.parse(raw);
@@ -7958,8 +8236,8 @@ async function writeCache(home, env, source, pkg) {
   const path = cachePath(home, env, source.tenant, source.corpus);
   const temporary = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
   try {
-    await mkdir2(dirname(path), { recursive: true, mode: 448 });
-    await writeFile3(temporary, JSON.stringify(pkg), { mode: 384 });
+    await mkdir4(dirname(path), { recursive: true, mode: 448 });
+    await writeFile5(temporary, JSON.stringify(pkg), { mode: 384 });
     await rename(temporary, path);
   } catch {
   }
@@ -8020,8 +8298,8 @@ var tilde = (path, home) => path === home || path.startsWith(`${home}/`) ? `~${p
 var describe = (sources) => sources.map((s) => `${s.tenant ?? "?"}/${s.corpus}`).join(" + ");
 async function save(home, map) {
   const path = projectMapPath(home);
-  await mkdir3(dirname2(path), { recursive: true, mode: 448 });
-  await writeFile4(path, `${JSON.stringify(map, null, 2)}
+  await mkdir5(dirname2(path), { recursive: true, mode: 448 });
+  await writeFile6(path, `${JSON.stringify(map, null, 2)}
 `, { mode: 384 });
 }
 async function projectCommand(io, action, args) {
@@ -8065,7 +8343,7 @@ function parseSource(value) {
 }
 
 // src/commands/source.ts
-import { readFile as readFile7 } from "node:fs/promises";
+import { readFile as readFile9 } from "node:fs/promises";
 import { basename } from "node:path";
 async function sourceCommand(io, args) {
   const [file] = args.positional;
@@ -8075,7 +8353,7 @@ async function sourceCommand(io, args) {
     return 2;
   }
   const form2 = new FormData();
-  form2.set("file", new File([await readFile7(file)], basename(file)));
+  form2.set("file", new File([await readFile9(file)], basename(file)));
   const res = await apiFetch(io, args.env, tenant, "/v1/sources", { method: "POST", body: form2 });
   if (res === null) {
     io.print(loginHint(args.env));
@@ -8090,8 +8368,8 @@ async function sourceCommand(io, args) {
 }
 
 // src/commands/status.ts
-import { mkdir as mkdir4, writeFile as writeFile5 } from "node:fs/promises";
-import { join as join5 } from "node:path";
+import { mkdir as mkdir6, writeFile as writeFile7 } from "node:fs/promises";
+import { join as join7 } from "node:path";
 async function statusCommand(io, args) {
   const resolved = resolveSources(await readProjectMap(io.homeDir), await findRepoConfig(io.cwd), io.cwd, io.homeDir);
   const reports = [];
@@ -8109,9 +8387,9 @@ async function statusCommand(io, args) {
     proposals_awaiting: reports.reduce((n, r) => n + r.health.proposals_awaiting, 0),
     provisionals_expiring: reports.reduce((n, r) => n + r.health.provisionals_expiring, 0)
   };
-  const dir = join5(configDir(io.homeDir), "cache", args.env);
-  await mkdir4(dir, { recursive: true, mode: 448 });
-  await writeFile5(join5(dir, "health.json"), JSON.stringify(totals), { mode: 384 });
+  const dir = join7(configDir(io.homeDir), "cache", args.env);
+  await mkdir6(dir, { recursive: true, mode: 448 });
+  await writeFile7(join7(dir, "health.json"), JSON.stringify(totals), { mode: 384 });
   return 0;
 }
 function describe2(source, h) {
@@ -8126,12 +8404,12 @@ function describe2(source, h) {
 }
 
 // src/commands/statusline.ts
-import { readdir as readdir2, readFile as readFile8 } from "node:fs/promises";
-import { join as join6 } from "node:path";
+import { readdir as readdir4, readFile as readFile10 } from "node:fs/promises";
+import { join as join8 } from "node:path";
 async function newestCopy(dir) {
-  const entries = await readdir2(dir, { withFileTypes: true, recursive: true }).catch(() => []);
+  const entries = await readdir4(dir, { withFileTypes: true, recursive: true }).catch(() => []);
   const stamps = await Promise.all(entries.filter((e) => e.isFile() && e.name.endsWith(".json") && e.name !== "health.json").map(async (e) => {
-    const raw = await readFile8(join6(e.parentPath, e.name), "utf8").catch(() => "{}");
+    const raw = await readFile10(join8(e.parentPath, e.name), "utf8").catch(() => "{}");
     try {
       return new Date(String(JSON.parse(raw).created_at)).getTime();
     } catch {
@@ -8143,9 +8421,9 @@ async function newestCopy(dir) {
 }
 var age = (ms) => ms < 36e5 ? `${Math.round(ms / 6e4)} min` : ms < 864e5 ? `${Math.round(ms / 36e5)} h` : `${Math.round(ms / 864e5)} d`;
 async function statuslineCommand(io, args) {
-  const cache = join6(configDir(io.homeDir), "cache", args.env);
+  const cache = join8(configDir(io.homeDir), "cache", args.env);
   const newest = await newestCopy(cache);
-  const health = await readFile8(join6(cache, "health.json"), "utf8").then((r) => JSON.parse(r), () => null);
+  const health = await readFile10(join8(cache, "health.json"), "utf8").then((r) => JSON.parse(r), () => null);
   const parts = [newest === null ? "tvk \u25CB sin copia" : `tvk \u25CF copia ${age(io.now().getTime() - newest)}`];
   if (health?.proposals_awaiting !== void 0 && health.proposals_awaiting > 0) parts.push(`cola ${health.proposals_awaiting}`);
   if (health?.provisionals_expiring !== void 0 && health.provisionals_expiring > 0) parts.push(`prov ${health.provisionals_expiring}`);
@@ -8156,108 +8434,64 @@ async function statuslineCommand(io, args) {
 // src/index.ts
 import { spawn } from "node:child_process";
 
-// src/stopHook.ts
-import { mkdir as mkdir5, readdir as readdir3, readFile as readFile9, rm as rm2, stat, writeFile as writeFile6 } from "node:fs/promises";
-import { join as join7 } from "node:path";
-var CAPTURE_REMINDER = "Antes de cerrar, eval\xFAa con el criterio de `tarvik-capture` si este trabajo dej\xF3 algo que valga recordar (un bug con causa no obvia, una decisi\xF3n con alternativas, una configuraci\xF3n dif\xEDcil de encontrar). Si s\xED, capt\xFAralo; si no, termina sin mencionarlo.";
-var MIN_TOOL_CALLS = 8;
-var SEGMENT_TOOL_CALLS = 40;
-var MARKER_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
-var SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
-var field = (value, key) => typeof value === "object" && value !== null ? Reflect.get(value, key) : void 0;
-var remindersDir = (home) => join7(configDir(home), "reminders");
-var isProposal = (name) => typeof name === "string" && name.endsWith("tarvik_propose");
-async function runStopHook(input, io) {
+// src/mcpBridge.ts
+var SESSION_ERROR = -32001;
+function errorFor(id, code, message) {
+  return JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
+}
+function messagesOf(body, contentType) {
+  if (body.trim() === "") return [];
+  if (contentType.includes("text/event-stream")) {
+    return body.split(/\r?\n\r?\n/).map((event) => event.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trimStart()).join("\n")).filter((d) => d !== "").map((d) => JSON.stringify(JSON.parse(d)));
+  }
+  const parsed = JSON.parse(body);
+  return (Array.isArray(parsed) ? parsed : [parsed]).map((m) => JSON.stringify(m));
+}
+async function forward(io, endpoint, env, raw, tenant) {
+  let message;
   try {
-    if (io.env["TARVIK_CAPTURE_REMINDER"] === "0" || field(input, "stop_hook_active") === true) return "";
-    const sessionId = field(input, "session_id");
-    const transcript = field(input, "transcript_path");
-    if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId) || typeof transcript !== "string") return "";
-    const lines = (await readFile9(transcript, "utf8")).split("\n");
-    const turn = lastTurn(lines);
-    if (turn.toolCalls < MIN_TOOL_CALLS || turn.proposed) return "";
-    const marker = join7(remindersDir(io.homeDir), sessionId);
-    const reminded = await readMarker(marker);
-    const session = sessionCalls(lines);
-    if (reminded !== null) {
-      if (session.toolCalls - reminded < SEGMENT_TOOL_CALLS) return "";
-      if (session.atLastProposal !== null && session.toolCalls - session.atLastProposal < SEGMENT_TOOL_CALLS) return "";
+    message = JSON.parse(raw);
+  } catch {
+    io.write(errorFor(null, -32700, "Parse error"));
+    return;
+  }
+  const isRequest = message.id !== void 0 && message.id !== null && typeof message.method === "string";
+  const token = await io.token();
+  if (token === null) {
+    if (isRequest) io.write(errorFor(message.id, SESSION_ERROR, loginHint(env)));
+    return;
+  }
+  const headers = { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" };
+  if (tenant !== null) headers["tarvik-tenant"] = tenant;
+  try {
+    const res = await io.fetch(endpoint, { method: "POST", headers, body: raw });
+    const body = await res.text();
+    if (res.status === 401) {
+      if (isRequest) io.write(errorFor(message.id, SESSION_ERROR, loginHint(env)));
+      return;
     }
-    await mkdir5(remindersDir(io.homeDir), { recursive: true, mode: 448 });
-    await writeFile6(marker, JSON.stringify({ at: io.now().toISOString(), toolCalls: session.toolCalls }));
-    await pruneMarkers(io);
-    return JSON.stringify({ decision: "block", reason: CAPTURE_REMINDER });
-  } catch {
-    return "";
+    const out = messagesOf(body, res.headers.get("content-type") ?? "");
+    if (out.length === 0 && isRequest && !res.ok) io.write(errorFor(message.id, -32603, `Tarvik respondi\xF3 ${res.status}`));
+    for (const line of out) io.write(line);
+  } catch (error) {
+    if (isRequest) io.write(errorFor(message.id, -32603, `No se pudo llegar a Tarvik: ${error instanceof Error ? error.message : String(error)}`));
   }
 }
-async function readMarker(path) {
-  let text;
-  try {
-    text = await readFile9(path, "utf8");
-  } catch {
-    return null;
+async function runMcpBridge(io, endpoint, env, tenant = null) {
+  const pending = /* @__PURE__ */ new Set();
+  for await (const line of io.lines) {
+    if (line.trim() === "") continue;
+    const task = forward(io, endpoint, env, line, tenant).finally(() => pending.delete(task));
+    pending.add(task);
   }
-  try {
-    const calls = field(JSON.parse(text), "toolCalls");
-    return typeof calls === "number" && Number.isFinite(calls) ? calls : 0;
-  } catch {
-    return 0;
-  }
-}
-function counted(line) {
-  let entry;
-  try {
-    entry = JSON.parse(line);
-  } catch {
-    return void 0;
-  }
-  if (field(entry, "isSidechain") === true || field(entry, "isMeta") === true) return void 0;
-  return entry;
-}
-function toolUses(entry) {
-  const content = field(field(entry, "message"), "content");
-  if (field(entry, "type") !== "assistant" || !Array.isArray(content)) return [];
-  return content.filter((block) => field(block, "type") === "tool_use");
-}
-function lastTurn(lines) {
-  const turn = { toolCalls: 0, proposed: false };
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const entry = counted(lines[i] ?? "");
-    if (entry === void 0) continue;
-    if (field(entry, "type") === "user" && isPrompt(field(field(entry, "message"), "content"))) return turn;
-    for (const block of toolUses(entry)) {
-      turn.toolCalls += 1;
-      if (isProposal(field(block, "name"))) turn.proposed = true;
-    }
-  }
-  return turn;
-}
-function sessionCalls(lines) {
-  const session = { toolCalls: 0, atLastProposal: null };
-  for (const line of lines) {
-    if (!line.includes('"tool_use"')) continue;
-    for (const block of toolUses(counted(line))) {
-      session.toolCalls += 1;
-      if (isProposal(field(block, "name"))) session.atLastProposal = session.toolCalls;
-    }
-  }
-  return session;
-}
-function isPrompt(content) {
-  if (typeof content === "string") return true;
-  return Array.isArray(content) && content.some((b) => field(b, "type") === "text") && !content.some((b) => field(b, "type") === "tool_result");
-}
-async function pruneMarkers(io) {
-  const dir = remindersDir(io.homeDir);
-  for (const name of await readdir3(dir)) {
-    const path = join7(dir, name);
-    const { mtimeMs } = await stat(path);
-    if (io.now().getTime() - mtimeMs > MARKER_TTL_MS) await rm2(path, { force: true });
-  }
+  await Promise.all(pending);
 }
 
 // src/index.ts
+import { spawn as spawnChild } from "node:child_process";
+import { dirname as dirname3, join as join9 } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createInterface } from "node:readline";
 var HOOK_TIMEOUT_MS = 3e3;
 var REFRESH_TIMEOUT_MS = 3e4;
 function refreshLater(env, sources) {
@@ -8344,6 +8578,52 @@ async function main() {
   if (args.command === "hook:stop") {
     const out = await runStopHook(await hookInput(), { homeDir: homedir(), env: process.env, now: () => /* @__PURE__ */ new Date() }).catch(() => "");
     if (out !== "") process.stdout.write(out);
+    return 0;
+  }
+  if (args.command === "install") {
+    const home = homedir();
+    return install({
+      homeDir: home,
+      env: process.env,
+      print: io.print,
+      // The skills ship next to the bundle: plugins/tarvik/skills for the plugin, skills/ in the npm package.
+      skillsDir: join9(dirname3(fileURLToPath(import.meta.url)), "..", "skills"),
+      run: (command, cmdArgs) => new Promise((resolve) => {
+        const child = spawnChild(command, cmdArgs, { stdio: ["ignore", "pipe", "pipe"] });
+        let output2 = "";
+        child.stdout.on("data", (d) => {
+          output2 += String(d);
+        });
+        child.stderr.on("data", (d) => {
+          output2 += String(d);
+        });
+        child.on("error", () => {
+          resolve(null);
+        });
+        child.on("close", (code) => {
+          resolve({ code: code ?? 1, output: output2 });
+        });
+      }),
+      loggedIn: async () => await readCredentials(home, "prod") !== null
+    }, args.harness).catch((error) => {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}
+`);
+      return 1;
+    });
+  }
+  if (args.command === "mcp") {
+    await runMcpBridge({
+      lines: createInterface({ input: process.stdin, crlfDelay: Infinity }),
+      write: (line) => {
+        process.stdout.write(`${line}
+`);
+      },
+      fetch: (url, init) => fetch(url, init),
+      token: async () => {
+        const t = await freshAccessToken(args.env, io);
+        return t.ok ? t.token : null;
+      }
+    }, `${BASE_URLS[args.env].api}/mcp`, args.env, args.tenant);
     return 0;
   }
   if (args.command === "logout") {

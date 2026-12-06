@@ -1,7 +1,8 @@
 import type { Env } from './credentials.js';
 import { SLUG, type Source } from './projects.js';
+import { HARNESSES, type Harness } from './install.js';
 
-export type Command = 'login' | 'logout' | 'hook:session-start' | 'hook:stop' | 'hook:refresh';
+export type Command = 'login' | 'logout' | 'hook:session-start' | 'hook:stop' | 'hook:refresh' | 'mcp';
 /** V1a commands (spec §7.3): flags with values, boolean switches and positionals. */
 export type GenericCommand = 'project:add' | 'project:list' | 'project:remove' | 'project:where' | 'source:add' | 'status' | 'statusline' | 'doctor' | 'import' | 'export';
 const GENERIC: Record<string, GenericCommand> = {
@@ -10,17 +11,19 @@ const GENERIC: Record<string, GenericCommand> = {
 };
 const SWITCHES = new Set(['dry-run', 'verify', 'json']);
 export type ParsedArgs =
-  | { ok: true; command: Exclude<Command, 'hook:refresh'>; env: Env }
+  | { ok: true; command: Exclude<Command, 'hook:refresh' | 'mcp'>; env: Env }
+  | { ok: true; command: 'mcp'; env: Env; tenant: string | null }
+  | { ok: true; command: 'install'; env: Env; harness: Harness }
   | { ok: true; command: 'hook:refresh'; env: Env; sources: Source[] }
   | { ok: true; command: GenericCommand; env: Env; flags: Record<string, string>; switches: string[]; positional: string[] };
 export const USAGE = [
-  'Uso: tarvik login|logout [--env qa|prod]', 'tarvik hook session-start|stop', 'tarvik project add|list|remove', 'tarvik source add <archivo> --tenant <t>',
+  'Uso: tarvik login|logout [--env qa|prod]', 'tarvik hook session-start|stop', 'tarvik mcp [--tenant <t>]', 'tarvik install codex|opencode', 'tarvik project add|list|remove', 'tarvik source add <archivo> --tenant <t>',
   'tarvik import <carpeta> --tenant <t> --map <map.json> --authority <texto> [--dry-run|--verify]', 'tarvik export --tenant <t> --out <archivo.zip>',
   'tarvik status [--json]', 'tarvik statusline', 'tarvik doctor',
 ].join('  ·  ');
 
 function commandOf(first: string | undefined, second: string | undefined): Command | null {
-  if (first === 'login' || first === 'logout') return first;
+  if (first === 'login' || first === 'logout' || first === 'mcp') return first;
   if (first === 'hook' && second === 'session-start') return 'hook:session-start';
   if (first === 'hook' && second === 'stop') return 'hook:stop';
   if (first === 'hook' && second === 'refresh') return 'hook:refresh';
@@ -33,12 +36,20 @@ const valueOf = (argv: readonly string[], name: string): string | undefined => {
 };
 
 export function parseArgs(argv: readonly string[]): ParsedArgs | { ok: false; message: string } {
+  if (argv[0] === 'install') {
+    const harness = HARNESSES.find((h) => h === argv[1]);
+    return harness === undefined ? { ok: false, message: `Harness: ${HARNESSES.join(' | ')}. ${USAGE}` } : { ok: true, command: 'install', env: 'prod', harness };
+  }
   const generic = GENERIC[`${argv[0] ?? ''} ${argv[1] ?? ''}`] ?? GENERIC[argv[0] ?? ''];
   if (generic !== undefined) return parseGeneric(generic, argv.slice(generic.includes(':') ? 2 : 1));
   const command = commandOf(argv[0], argv[1]);
   if (command === null) return { ok: false, message: USAGE };
   const env = valueOf(argv, '--env') ?? 'prod';
   if (env !== 'qa' && env !== 'prod') return { ok: false, message: USAGE };
+  if (command === 'mcp') {
+    const tenant = valueOf(argv, '--tenant') ?? null;
+    return tenant === null || SLUG.test(tenant) ? { ok: true, command, env, tenant } : { ok: false, message: USAGE };
+  }
   if (command === 'hook:refresh') {
     const sources = parseSources(valueOf(argv, '--sources') ?? '[]');
     return sources === null ? { ok: false, message: USAGE } : { ok: true, command, env, sources };

@@ -61,18 +61,29 @@ async function readMarker(path: string): Promise<number | null> {
   }
 }
 
-/** Entries that count: not from a subagent (`isSidechain`) and not injected (`isMeta`). */
-function counted(line: string): unknown {
-  let entry: unknown;
-  try { entry = JSON.parse(line); } catch { return undefined; }
-  if (field(entry, 'isSidechain') === true || field(entry, 'isMeta') === true) return undefined;
-  return entry;
-}
+/**
+ * One transcript line as the stop hook sees it: a prompt of the person, tool calls (their names), or nothing that counts.
+ * Claude Code writes `{type:'user'|'assistant', message}`; Codex (RES-055) writes its rollout as `{type:'event_msg'|'response_item', payload}`.
+ */
+type Line = { kind: 'prompt' } | { kind: 'tools'; names: unknown[] } | null;
 
-function toolUses(entry: unknown): unknown[] {
-  const content = field(field(entry, 'message'), 'content');
-  if (field(entry, 'type') !== 'assistant' || !Array.isArray(content)) return [];
-  return content.filter((block) => field(block, 'type') === 'tool_use');
+function classify(line: string): Line {
+  let entry: unknown;
+  try { entry = JSON.parse(line); } catch { return null; }
+  // Not from a subagent (`isSidechain`) and not injected (`isMeta`).
+  if (field(entry, 'isSidechain') === true || field(entry, 'isMeta') === true) return null;
+  const type = field(entry, 'type');
+  if (type === 'user') return isPrompt(field(field(entry, 'message'), 'content')) ? { kind: 'prompt' } : null;
+  if (type === 'assistant') {
+    const content = field(field(entry, 'message'), 'content');
+    const uses = Array.isArray(content) ? content.filter((block) => field(block, 'type') === 'tool_use') : [];
+    return uses.length > 0 ? { kind: 'tools', names: uses.map((block) => field(block, 'name')) } : null;
+  }
+  const payload = field(entry, 'payload');
+  const kind = field(payload, 'type');
+  if (type === 'event_msg' && kind === 'user_message') return { kind: 'prompt' };
+  if (type === 'response_item' && typeof kind === 'string' && kind.endsWith('_call')) return { kind: 'tools', names: [field(payload, 'name') ?? kind] };
+  return null;
 }
 
 /**
@@ -82,25 +93,25 @@ function toolUses(entry: unknown): unknown[] {
 function lastTurn(lines: string[]): Turn {
   const turn: Turn = { toolCalls: 0, proposed: false };
   for (let i = lines.length - 1; i >= 0; i--) {
-    const entry = counted(lines[i] ?? '');
-    if (entry === undefined) continue;
-    if (field(entry, 'type') === 'user' && isPrompt(field(field(entry, 'message'), 'content'))) return turn;
-    for (const block of toolUses(entry)) {
-      turn.toolCalls += 1;
-      if (isProposal(field(block, 'name'))) turn.proposed = true;
-    }
+    const line = classify(lines[i] ?? '');
+    if (line === null) continue;
+    if (line.kind === 'prompt') return turn;
+    turn.toolCalls += line.names.length;
+    if (line.names.some(isProposal)) turn.proposed = true;
   }
   return turn;
 }
 
-/** RES-052: the whole session, compactions included (Claude Code keeps writing the same file). Only lines with a tool use are parsed. */
+/** RES-052: the whole session, compactions included (Claude Code keeps writing the same file). Only lines with a tool call are parsed. */
 function sessionCalls(lines: string[]): Session {
   const session: Session = { toolCalls: 0, atLastProposal: null };
-  for (const line of lines) {
-    if (!line.includes('"tool_use"')) continue;
-    for (const block of toolUses(counted(line))) {
+  for (const raw of lines) {
+    if (!raw.includes('"tool_use"') && !raw.includes('_call"')) continue;
+    const line = classify(raw);
+    if (line?.kind !== 'tools') continue;
+    for (const name of line.names) {
       session.toolCalls += 1;
-      if (isProposal(field(block, 'name'))) session.atLastProposal = session.toolCalls;
+      if (isProposal(name)) session.atLastProposal = session.toolCalls;
     }
   }
   return session;
