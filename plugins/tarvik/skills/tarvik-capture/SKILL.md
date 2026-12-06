@@ -13,7 +13,8 @@ Nunca escribes vigente: propones. Lo descriptivo y los errores (`mistake`, `anti
 1. **Dónde va.** Corre `tarvik project where`. Devuelve en JSON el destino de captura de la carpeta (`capture`) y el corpus personal (`personal`):
    - por defecto, la captura va a `capture`; en un repo de la organización, ese destino es la organización (por ejemplo `acme/portal`);
    - solo si la nota es claramente saber técnico general, que serviría igual en cualquier proyecto (un gotcha de Postgres, una herramienta), y `capture` no es el personal, pregunta en una línea si va a `personal`;
-   - nunca muevas por tu cuenta algo de la organización al tenant personal ni al revés.
+   - nunca muevas por tu cuenta algo de la organización al tenant personal ni al revés;
+   - el corpus tiene que estar en «Corpus disponibles» del paquete de arranque o en `tarvik_corpus_list`. Nunca inventes uno: si el que hace falta no existe, ofrece crearlo con `tarvik_corpus_create` (Owner o Admin) y espera a que la persona diga que sí.
 2. **Consulta antes de escribir:** `tarvik_search` con el tema en ese tenant. Si ya existe algo equivalente, no dupliques: propone la versión nueva con el mismo título y di qué cambió.
 3. **Escribe una nota atómica** en español, con identificadores y código en inglés: título, contexto, qué pasó o qué se decidió, cómo se resuelve, y de dónde salió (sesión, PR, repo). Una idea por nota, sin secretos (guarda el patrón, nunca el valor).
 4. **Propón** con `tarvik_propose`: `tenant`, `corpus`, `title`, `content` y `type_hint` (`lesson`, `mistake`, `pattern`, `playbook`, `note`, `decision`).

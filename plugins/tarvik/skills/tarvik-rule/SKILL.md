@@ -10,7 +10,7 @@ Nunca escribes vigente: una regla es normativa y siempre espera la aprobación d
 
 ## Pasos
 
-1. **Alcance:** ¿la regla es de la organización (todo su equipo y sus agentes) o personal (tu forma de trabajar)? Si es de la organización, va a su corpus raíz o al del proyecto. Si es personal, va al corpus `personal`. Si dudas, pregunta.
+1. **Alcance:** ¿la regla es de la organización (todo su equipo y sus agentes) o personal (tu forma de trabajar)? Si es de la organización, va a su corpus raíz o al del proyecto. Si es personal, va al corpus `personal`. Si dudas, pregunta. Usa solo corpus de «Corpus disponibles» o de `tarvik_corpus_list`; nunca inventes uno.
 2. **Conflictos:** `tarvik_session` del corpus destino trae las reglas vigentes completas. Busca la que cubre el mismo tema y compárala:
    - si la nueva la reemplaza, muestra el diff línea a línea (quita, agrega) y propón la versión completa nueva con el mismo título;
    - si choca con una regla de la organización desde lo personal, avisa: gana la organización, y lo personal solo puede agregar exigencias.

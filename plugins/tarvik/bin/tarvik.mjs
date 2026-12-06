@@ -7863,6 +7863,13 @@ function renderPackage(pkg, note) {
 ${r.excerpts.map((e) => e.content).join("\n")}`).join("\n"))
     );
   }
+  if (pkg.corpora !== void 0 && pkg.corpora.length > 0) {
+    parts.push(
+      "## Corpus disponibles",
+      "Usa solo estos corpus. Si el destino no existe, ofrece crearlo con `tarvik_corpus_create`; nunca inventes un nombre.",
+      pkg.corpora.map((c) => `- \`${c.slug}\` \xB7 ${c.name}${c.inherits.length > 0 ? ` \xB7 hereda de ${c.inherits.join(", ")}` : ""}${c.can_propose ? "" : " \xB7 solo lectura"}`).join("\n")
+    );
+  }
   if (pkg.omitted.length > 0) parts.push(`_Omitidos: ${pkg.omitted.map((o) => `${o.ref ?? o.record_id} (${o.reason})`).join(", ")}_`);
   return parts.join("\n\n");
 }

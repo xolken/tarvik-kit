@@ -1,6 +1,6 @@
 {
   "name": "tarvik",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Kit de cliente de Tarvik para Claude Code: hook de arranque con copia sin red, recordatorio de captura, seis skills y el MCP.",
   "author": {
     "name": "Xolken"
