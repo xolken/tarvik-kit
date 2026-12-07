@@ -7,8 +7,8 @@ El plugin de Claude Code es una forma de usar Tarvik. Para los demás agentes de
 | Agente | Nivel | Contexto al arrancar | Recordatorio de captura | Skills | MCP |
 |---|---|---|---|---|---|
 | Claude Code | Completo | Hook `SessionStart` | Hook `Stop` | Sí | Sí |
-| Codex CLI | Completo, por confirmar en una sesión real | Hook `SessionStart` | Hook `Stop` | `~/.agents/skills` | `tarvik mcp` |
-| OpenCode | Completo, por confirmar en una sesión real | Plugin | Plugin: al quedar inactiva la sesión | `~/.agents/skills` | `tarvik mcp` |
+| Codex CLI | Completo | Hook `SessionStart` | Hook `Stop` | `~/.agents/skills` | `tarvik mcp` |
+| OpenCode | Completo | Plugin | Plugin: al quedar inactiva la sesión | `~/.agents/skills` | `tarvik mcp` |
 | Antigravity CLI (antes Gemini CLI) | Por verificar | | | | |
 | Copilot CLI y Cursor | Después | | | | |
 | claude.ai, ChatGPT y otros clientes de solo MCP | Solo MCP | Las `instructions` del servidor | No | No | Conector remoto |
