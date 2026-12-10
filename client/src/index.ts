@@ -71,6 +71,7 @@ function runCommand(command: GenericCommand, args: CommandArgs): Promise<number>
     case 'project:list': return projectCommand(io, 'list', args);
     case 'project:remove': return projectCommand(io, 'remove', args);
     case 'project:where': return projectCommand(io, 'where', args);
+    case 'project:sync': return projectCommand(io, 'sync', args);
     case 'source:add': return sourceCommand(io, args);
     case 'status': return statusCommand(io, args);
     case 'statusline': return statuslineCommand(io, args);

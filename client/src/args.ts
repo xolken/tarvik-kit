@@ -4,9 +4,9 @@ import { HARNESSES, type Harness } from './install.js';
 
 export type Command = 'login' | 'logout' | 'hook:session-start' | 'hook:stop' | 'hook:refresh' | 'mcp';
 /** V1a commands (spec §7.3): flags with values, boolean switches and positionals. */
-export type GenericCommand = 'project:add' | 'project:list' | 'project:remove' | 'project:where' | 'source:add' | 'status' | 'statusline' | 'doctor' | 'import' | 'export';
+export type GenericCommand = 'project:add' | 'project:list' | 'project:remove' | 'project:where' | 'project:sync' | 'source:add' | 'status' | 'statusline' | 'doctor' | 'import' | 'export';
 const GENERIC: Record<string, GenericCommand> = {
-  'project add': 'project:add', 'project list': 'project:list', 'project remove': 'project:remove', 'project where': 'project:where', 'source add': 'source:add',
+  'project add': 'project:add', 'project list': 'project:list', 'project remove': 'project:remove', 'project where': 'project:where', 'project sync': 'project:sync', 'source add': 'source:add',
   status: 'status', statusline: 'statusline', doctor: 'doctor', import: 'import', export: 'export',
 };
 const SWITCHES = new Set(['dry-run', 'verify', 'json']);
@@ -17,7 +17,7 @@ export type ParsedArgs =
   | { ok: true; command: 'hook:refresh'; env: Env; sources: Source[] }
   | { ok: true; command: GenericCommand; env: Env; flags: Record<string, string>; switches: string[]; positional: string[] };
 export const USAGE = [
-  'Uso: tarvik login|logout [--env qa|prod]', 'tarvik hook session-start|stop', 'tarvik mcp [--tenant <t>]', 'tarvik install codex|opencode', 'tarvik project add|list|remove', 'tarvik source add <archivo> --tenant <t>',
+  'Uso: tarvik login|logout [--env qa|prod]', 'tarvik hook session-start|stop', 'tarvik mcp [--tenant <t>]', 'tarvik install codex|opencode', 'tarvik project add|list|remove|sync', 'tarvik source add <archivo> --tenant <t>',
   'tarvik import <carpeta> --tenant <t> --map <map.json> --authority <texto> [--dry-run|--verify]', 'tarvik export --tenant <t> --out <archivo.zip>',
   'tarvik status [--json]', 'tarvik statusline', 'tarvik doctor',
 ].join('  ·  ');

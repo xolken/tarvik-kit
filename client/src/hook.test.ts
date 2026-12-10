@@ -233,6 +233,42 @@ describe('session start hook with the project map (V1a §7.1)', () => {
   });
 });
 
+describe('session start hook on a computer without the map (RES-069)', () => {
+  const MAP = { env: 'prod', default: [], paths: [{ prefix: '~/Projects/portal', sources: [{ tenant: 'xolken', corpus: 'portal' }] }] };
+
+  it('brings the map from the account, then injects the packages it names', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'tarvik-home-'));
+    const cwd = join(home, 'Projects', 'portal');
+    await mkdir(cwd, { recursive: true });
+    await saveCredentials(home, 'prod', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
+    const urls: string[] = [];
+    const out = await runSessionStartHook(io({ cwd, homeDir: home, fetch: async (url) => {
+      urls.push(url);
+      return url.endsWith('/v1/me/projects') ? Response.json(MAP, { headers: { etag: '"t1"' } }) : Response.json(pkg({ package_id: 'pkg_portal' }));
+    } }));
+    expect(urls).toEqual(['https://api.tarvik.co/v1/me/projects', 'https://api.tarvik.co/v1/context']);
+    expect(contextOf(out.stdout)).toContain('pkg_portal');
+    expect(JSON.parse(await readFile(join(home, '.config', 'tarvik', 'projects.json'), 'utf8'))).toEqual(MAP);
+  });
+
+  it('asks the account at most once a day when it has no map', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'tarvik-home-'));
+    await saveCredentials(home, 'prod', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
+    const urls: string[] = [];
+    const none = io({ cwd: home, homeDir: home, fetch: async (url) => { urls.push(url); return new Response('{}', { status: 404 }); } });
+    await runSessionStartHook(none);
+    await runSessionStartHook(none);
+    expect(urls).toEqual(['https://api.tarvik.co/v1/me/projects']);
+  });
+
+  it('asks nothing without a session', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'tarvik-home-'));
+    const urls: string[] = [];
+    expect(await runSessionStartHook(io({ cwd: home, homeDir: home, fetch: async (url) => { urls.push(url); return Response.json({}); } }))).toEqual({ stdout: '', exitCode: 0 });
+    expect(urls).toEqual([]);
+  });
+});
+
 describe('session start hook when the tenant is missing (final review #2)', () => {
   it('says which tenants to name instead of asking to log in again', async () => {
     const { home, cwd } = await repo({ corpus: 'tarvik', env: 'qa' });
