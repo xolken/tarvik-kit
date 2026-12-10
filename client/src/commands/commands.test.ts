@@ -124,6 +124,52 @@ describe('tarvik project', () => {
   });
 });
 
+describe('tarvik project and the account (RES-069)', () => {
+  const MAP = { env: 'prod', default: [], paths: [{ prefix: '~/Projects/portal', sources: [{ tenant: 'xolken', corpus: 'portal' }] }] };
+
+  it('uploads the map after a change with If-Match * the first time and the saved ETag after, without a tenant', async () => {
+    const seen: (string | null)[] = [];
+    const { io, calls } = await setup(() => new Response('{}', { status: 200, headers: { etag: '"t1"' } }));
+    const recorded = io.fetch;
+    io.fetch = async (url, init) => { seen.push(new Headers(init?.headers).get('if-match')); return recorded(url, init); };
+    await projectCommand(io, 'add', { env: 'prod', positional: [], flags: { tenant: 'xolken', corpus: 'portal' }, switches: [] });
+    await projectCommand(io, 'remove', { env: 'prod', positional: [], flags: {}, switches: [] });
+    expect(calls.map((c) => [c.method, c.url, c.tenant])).toEqual([['PUT', 'https://api.tarvik.co/v1/me/projects', null], ['PUT', 'https://api.tarvik.co/v1/me/projects', null]]);
+    expect(seen).toEqual(['*', '"t1"']);
+    expect(calls[0]?.body).toEqual(MAP);
+  });
+
+  it('keeps the local change and says how to recover when another computer saved first', async () => {
+    const { home, io, lines } = await setup(() => new Response('{}', { status: 409 }));
+    await projectCommand(io, 'add', { env: 'prod', positional: [], flags: { tenant: 'xolken', corpus: 'portal' }, switches: [] });
+    expect((await readProjectMap(home))?.paths).toHaveLength(1);
+    expect(lines.join('\n')).toContain('tarvik project sync');
+  });
+
+  it('sync brings the account map and replaces the local one', async () => {
+    const { home, io, lines } = await setup(() => Response.json(MAP, { headers: { etag: '"t2"' } }));
+    expect(await projectCommand(io, 'sync', { env: 'prod', positional: [], flags: {}, switches: [] })).toBe(0);
+    expect(await readProjectMap(home)).toEqual(MAP);
+    expect(lines).toEqual(['Mapa de proyectos traído de tu cuenta.']);
+  });
+
+  it('sync uploads this computer map when the account has none', async () => {
+    const { home, io, calls } = await setup((c) => (c.method === 'GET' ? new Response('{}', { status: 404 }) : new Response('{}', { status: 200, headers: { etag: '"t3"' } })));
+    await mkdir(join(home, '.config', 'tarvik'), { recursive: true });
+    await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify(MAP));
+    expect(await projectCommand(io, 'sync', { env: 'prod', positional: [], flags: {}, switches: [] })).toBe(0);
+    expect(calls.map((c) => c.method)).toEqual(['GET', 'PUT']);
+  });
+
+  it('never replaces the local map with one the kit cannot read', async () => {
+    const { home, io } = await setup(() => Response.json({ env: 'staging' }, { headers: { etag: '"t4"' } }));
+    await mkdir(join(home, '.config', 'tarvik'), { recursive: true });
+    await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify(MAP));
+    await projectCommand(io, 'sync', { env: 'prod', positional: [], flags: {}, switches: [] });
+    expect(await readProjectMap(home)).toEqual(MAP);
+  });
+});
+
 describe('tarvik source add and export', () => {
   it('uploads a source as multipart with the tenant and prints its id', async () => {
     const { home, io, calls, lines } = await setup(() => Response.json({ source_id: 'src_9', deduplicated: false }, { status: 201 }));

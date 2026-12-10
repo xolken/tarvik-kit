@@ -1,6 +1,6 @@
 {
   "name": "@tarvik/cli",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Tarvik on any coding agent: sign in, session context, capture reminder, skills and a stdio bridge to the Tarvik MCP.",
   "license": "MIT",
   "repository": {

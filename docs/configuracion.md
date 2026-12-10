@@ -54,6 +54,17 @@ Es personal, de tu máquina. Lo escribe `tarvik project add` y lo puedes editar 
 
 Si el archivo está mal formado, se trata como si no existiera: el arranque nunca se rompe por él.
 
+### Copia en tu cuenta
+
+El mapa también se guarda en tu cuenta de Tarvik, para que otro equipo lo recupere:
+
+- `tarvik project add` y `tarvik project remove` lo suben después de cada cambio. Sin sesión o sin red, el cambio queda solo en este equipo.
+- En un equipo sin mapa, el arranque lo trae de tu cuenta (como mucho una vez al día si tu cuenta no tiene uno).
+- `tarvik project sync` trae el de tu cuenta y **reemplaza** el de este equipo; si tu cuenta no tiene mapa, sube el de este equipo.
+- Si otro equipo lo cambió después de tu última sincronización, el cambio local no se sube: corre `tarvik project sync` y repítelo.
+
+Si editas el archivo a mano, el cambio se sube con el siguiente `tarvik project add` o `remove`.
+
 ## Cómo se resuelven las fuentes
 
 1. Se toma la entrada del mapa con el prefijo **más largo** que contenga la carpeta.
@@ -95,6 +106,7 @@ Todo vive en `~/.config/tarvik/`, con permisos `0700` para la carpeta y `0600` p
 |---|---|
 | `credentials.<env>.json` | Los tokens de la sesión de ese entorno. |
 | `projects.json` | Tu mapa de proyectos. |
+| `projects.sync.<env>.json` | La versión del mapa de tu cuenta que vio este equipo y cuándo la consultó. |
 | `cache/<env>/<tenant>/<corpus>.json` | La última copia del paquete de cada fuente, para arrancar sin red. |
 | `cache/<env>/health.json` | Los totales de `tarvik status` que muestra `tarvik statusline`. |
 | `reminders/<sesión>` | La marca de que ya se recordó capturar en esa sesión. Se borra a los 7 días. |

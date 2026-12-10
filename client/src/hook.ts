@@ -5,6 +5,7 @@ import { configDir, readCredentials, saveCredentials, type Env } from './credent
 import { BASE_URLS, freshAccessToken } from './login.js';
 import { formatMoment, renderPackage } from './render.js';
 import { readProjectMap, resolveSources, SLUG, type RepoConfig, type Source } from './projects.js';
+import { pullProjectMap, shouldPullMissingMap } from './projectSync.js';
 
 export type HookIo = {
   cwd: string; homeDir: string; fetch: (url: string, init?: RequestInit) => Promise<Response>; now: () => Date; timeoutMs: number;
@@ -147,11 +148,17 @@ const output = (context: string) => ({ stdout: JSON.stringify({ hookSpecificOutp
 export async function runSessionStartHook(io: HookIo): Promise<{ stdout: string; exitCode: 0 }> {
   const repo = await findConfig(io.cwd);
   if (repo === INVALID) return output('Tarvik: el corpus de .claude/tarvik.json no es válido.');
-  const resolved = resolveSources(await readProjectMap(io.homeDir), repo, io.cwd, io.homeDir);
-  if (resolved.sources.length === 0) return { stdout: '', exitCode: 0 };
   // One deadline for the whole start, every refresh and request included: a slow Tarvik never holds the session longer.
   const deadline = AbortSignal.timeout(io.timeoutMs);
   const timed: HookIo['fetch'] = (url, init) => io.fetch(url, { ...init, signal: deadline });
+  // RES-069: a computer without the map (a new one) brings it from the person's account, within the same deadline.
+  let map = await readProjectMap(io.homeDir);
+  if (map === null && (await readCredentials(io.homeDir, 'prod')) !== null && (await shouldPullMissingMap(io.homeDir, 'prod', io.now()))
+    && (await pullProjectMap({ ...io, fetch: timed }, 'prod')) === 'pulled') {
+    map = await readProjectMap(io.homeDir);
+  }
+  const resolved = resolveSources(map, repo, io.cwd, io.homeDir);
+  if (resolved.sources.length === 0) return { stdout: '', exitCode: 0 };
   const stale: Source[] = [];
   const blocks = await Promise.all(resolved.sources.map((s) => blockFor(io, resolved.env, s, timed, stale)));
   if (stale.length > 0) io.refreshLater?.(resolved.env, stale);

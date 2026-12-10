@@ -7720,6 +7720,7 @@ var GENERIC = {
   "project list": "project:list",
   "project remove": "project:remove",
   "project where": "project:where",
+  "project sync": "project:sync",
   "source add": "source:add",
   status: "status",
   statusline: "statusline",
@@ -7733,7 +7734,7 @@ var USAGE = [
   "tarvik hook session-start|stop",
   "tarvik mcp [--tenant <t>]",
   "tarvik install codex|opencode",
-  "tarvik project add|list|remove",
+  "tarvik project add|list|remove|sync",
   "tarvik source add <archivo> --tenant <t>",
   "tarvik import <carpeta> --tenant <t> --map <map.json> --authority <texto> [--dry-run|--verify]",
   "tarvik export --tenant <t> --out <archivo.zip>",
@@ -8088,12 +8089,12 @@ async function sendLinks(io, args, tenant, importId, notes, skipped) {
 }
 
 // src/commands/project.ts
-import { mkdir as mkdir5, writeFile as writeFile6 } from "node:fs/promises";
-import { dirname as dirname2 } from "node:path";
+import { mkdir as mkdir6, writeFile as writeFile7 } from "node:fs/promises";
+import { dirname as dirname3 } from "node:path";
 
 // src/hook.ts
-import { access, mkdir as mkdir4, readFile as readFile7, rename, writeFile as writeFile5 } from "node:fs/promises";
-import { dirname, join as join6 } from "node:path";
+import { access, mkdir as mkdir5, readFile as readFile8, rename, writeFile as writeFile6 } from "node:fs/promises";
+import { dirname as dirname2, join as join7 } from "node:path";
 
 // src/render.ts
 var MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
@@ -8158,13 +8159,90 @@ ${content}
 ${fence}`;
 }
 
+// src/projectSync.ts
+import { mkdir as mkdir4, readFile as readFile7, rm as rm4, writeFile as writeFile5 } from "node:fs/promises";
+import { dirname, join as join6 } from "node:path";
+var statePath = (home, env) => join6(configDir(home), `projects.sync.${env}.json`);
+async function readEtag(home, env) {
+  try {
+    const value = JSON.parse(await readFile7(statePath(home, env), "utf8"));
+    const etag = typeof value === "object" && value !== null ? Reflect.get(value, "etag") : null;
+    return typeof etag === "string" ? etag : null;
+  } catch {
+    return null;
+  }
+}
+async function saveState(home, env, state) {
+  const path = statePath(home, env);
+  await mkdir4(dirname(path), { recursive: true, mode: 448 });
+  await writeFile5(path, `${JSON.stringify(state)}
+`, { mode: 384 });
+}
+var DAY_MS = 864e5;
+async function shouldPullMissingMap(home, env, now) {
+  try {
+    const value = JSON.parse(await readFile7(statePath(home, env), "utf8"));
+    const checkedAt = typeof value === "object" && value !== null ? Reflect.get(value, "checkedAt") : null;
+    return typeof checkedAt !== "string" || now.getTime() - new Date(checkedAt).getTime() > DAY_MS;
+  } catch {
+    return true;
+  }
+}
+async function call(io, env, init) {
+  const token = await freshAccessToken(env, { fetch: io.fetch, now: io.now, load: () => readCredentials(io.homeDir, env), save: (c) => saveCredentials(io.homeDir, env, c) }).catch(() => ({ ok: false }));
+  if (!token.ok) return "no_session";
+  const headers = new Headers(init.headers);
+  headers.set("authorization", `Bearer ${token.token}`);
+  try {
+    return await io.fetch(`${BASE_URLS[env].api}/v1/me/projects`, { ...init, headers });
+  } catch {
+    return "offline";
+  }
+}
+async function pushProjectMap(io, env, map) {
+  const etag = await readEtag(io.homeDir, env);
+  const res = await call(io, env, { method: "PUT", headers: { "content-type": "application/json", "if-match": etag ?? "*" }, body: JSON.stringify(map) });
+  if (typeof res === "string") return res;
+  if (res.status === 409) return "conflict";
+  if (!res.ok) return "offline";
+  await saveState(io.homeDir, env, { etag: res.headers.get("etag"), checkedAt: io.now().toISOString() });
+  return "saved";
+}
+async function pullProjectMap(io, env) {
+  const res = await call(io, env, { method: "GET" });
+  if (typeof res === "string") return res;
+  if (res.status === 404) {
+    await saveState(io.homeDir, env, { etag: null, checkedAt: io.now().toISOString() });
+    return "none";
+  }
+  if (!res.ok) return "offline";
+  const path = projectMapPath(io.homeDir);
+  const previous = await readFile7(path, "utf8").catch(() => null);
+  await mkdir4(dirname(path), { recursive: true, mode: 448 });
+  await writeFile5(path, `${JSON.stringify(await res.json(), null, 2)}
+`, { mode: 384 });
+  if (await readProjectMap(io.homeDir) === null) {
+    if (previous === null) await rm4(path, { force: true });
+    else await writeFile5(path, previous, { mode: 384 });
+    await saveState(io.homeDir, env, { etag: null, checkedAt: io.now().toISOString() });
+    return "none";
+  }
+  await saveState(io.homeDir, env, { etag: res.headers.get("etag"), checkedAt: io.now().toISOString() });
+  return "pulled";
+}
+function pushNotice(result) {
+  if (result === "conflict") return "El mapa de tu cuenta cambi\xF3 desde otro equipo: corre `tarvik project sync` para traerlo (reemplaza el de este equipo) y repite el cambio.";
+  if (result === "offline") return "Mapa guardado en este equipo; no se pudo subir a tu cuenta. Se sube con el pr\xF3ximo cambio.";
+  return null;
+}
+
 // src/hook.ts
 var INVALID = "invalid";
 var FRESH_MS = 24 * 60 * 60 * 1e3;
 var NO_TENANT = "_";
 var PRECEDENCE = "Si una regla de la organizaci\xF3n y una personal chocan, gana la de la organizaci\xF3n; las personales solo pueden agregar exigencias.";
 var RULES_OVER_BUDGET = "\u26A0 Las reglas vigentes no caben en el presupuesto de la sesi\xF3n: llegan completas, pero sin fichas del proyecto.";
-var cachePath = (home, env, tenant, corpus) => join6(configDir(home), "cache", env, tenant ?? NO_TENANT, `${corpus}.json`);
+var cachePath = (home, env, tenant, corpus) => join7(configDir(home), "cache", env, tenant ?? NO_TENANT, `${corpus}.json`);
 var loginCommand = (env) => env === "prod" ? "tarvik login" : `tarvik login --env ${env}`;
 var label = (s) => s.tenant === null ? s.corpus : `${s.tenant}/${s.corpus}`;
 async function findRepoConfig(cwd) {
@@ -8172,11 +8250,11 @@ async function findRepoConfig(cwd) {
   return config === INVALID ? null : config;
 }
 async function findConfig(cwd) {
-  for (let dir = cwd; ; dir = dirname(dir)) {
-    const raw = await readFile7(join6(dir, ".claude", "tarvik.json"), "utf8").catch(() => null);
+  for (let dir = cwd; ; dir = dirname2(dir)) {
+    const raw = await readFile8(join7(dir, ".claude", "tarvik.json"), "utf8").catch(() => null);
     if (raw !== null) return parseConfig(raw);
-    const isRepoRoot = await access(join6(dir, ".git")).then(() => true, () => false);
-    if (isRepoRoot || dirname(dir) === dir) return null;
+    const isRepoRoot = await access(join7(dir, ".git")).then(() => true, () => false);
+    if (isRepoRoot || dirname2(dir) === dir) return null;
   }
 }
 function parseConfig(raw) {
@@ -8223,7 +8301,7 @@ async function unauthorized(res) {
   return Array.isArray(tenants) ? { kind: "tenant_required", tenants: tenants.map(String) } : { kind: "unauthenticated" };
 }
 async function readCache(home, env, source) {
-  const raw = await readFile7(cachePath(home, env, source.tenant, source.corpus), "utf8").catch(() => null);
+  const raw = await readFile8(cachePath(home, env, source.tenant, source.corpus), "utf8").catch(() => null);
   if (raw === null) return null;
   try {
     const parsed = JSON.parse(raw);
@@ -8236,8 +8314,8 @@ async function writeCache(home, env, source, pkg) {
   const path = cachePath(home, env, source.tenant, source.corpus);
   const temporary = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
   try {
-    await mkdir4(dirname(path), { recursive: true, mode: 448 });
-    await writeFile5(temporary, JSON.stringify(pkg), { mode: 384 });
+    await mkdir5(dirname2(path), { recursive: true, mode: 448 });
+    await writeFile6(temporary, JSON.stringify(pkg), { mode: 384 });
     await rename(temporary, path);
   } catch {
   }
@@ -8268,10 +8346,14 @@ var output = (context) => ({ stdout: JSON.stringify({ hookSpecificOutput: { hook
 async function runSessionStartHook(io) {
   const repo = await findConfig(io.cwd);
   if (repo === INVALID) return output("Tarvik: el corpus de .claude/tarvik.json no es v\xE1lido.");
-  const resolved = resolveSources(await readProjectMap(io.homeDir), repo, io.cwd, io.homeDir);
-  if (resolved.sources.length === 0) return { stdout: "", exitCode: 0 };
   const deadline = AbortSignal.timeout(io.timeoutMs);
   const timed = (url, init) => io.fetch(url, { ...init, signal: deadline });
+  let map = await readProjectMap(io.homeDir);
+  if (map === null && await readCredentials(io.homeDir, "prod") !== null && await shouldPullMissingMap(io.homeDir, "prod", io.now()) && await pullProjectMap({ ...io, fetch: timed }, "prod") === "pulled") {
+    map = await readProjectMap(io.homeDir);
+  }
+  const resolved = resolveSources(map, repo, io.cwd, io.homeDir);
+  if (resolved.sources.length === 0) return { stdout: "", exitCode: 0 };
   const stale = [];
   const blocks = await Promise.all(resolved.sources.map((s) => blockFor(io, resolved.env, s, timed, stale)));
   if (stale.length > 0) io.refreshLater?.(resolved.env, stale);
@@ -8298,11 +8380,40 @@ var tilde = (path, home) => path === home || path.startsWith(`${home}/`) ? `~${p
 var describe = (sources) => sources.map((s) => `${s.tenant ?? "?"}/${s.corpus}`).join(" + ");
 async function save(home, map) {
   const path = projectMapPath(home);
-  await mkdir5(dirname2(path), { recursive: true, mode: 448 });
-  await writeFile6(path, `${JSON.stringify(map, null, 2)}
+  await mkdir6(dirname3(path), { recursive: true, mode: 448 });
+  await writeFile7(path, `${JSON.stringify(map, null, 2)}
 `, { mode: 384 });
 }
+async function saveAndPush(io, env, map) {
+  await save(io.homeDir, map);
+  const notice = pushNotice(await pushProjectMap(io, env, map));
+  if (notice !== null) io.print(notice);
+}
+async function sync(io, env) {
+  const pulled = await pullProjectMap(io, env);
+  if (pulled === "pulled") {
+    io.print("Mapa de proyectos tra\xEDdo de tu cuenta.");
+    return 0;
+  }
+  if (pulled === "no_session") {
+    io.print(`No hay sesi\xF3n de Tarvik: corre \`tarvik login${env === "prod" ? "" : ` --env ${env}`}\`.`);
+    return 1;
+  }
+  if (pulled === "offline") {
+    io.print("No se pudo leer el mapa de tu cuenta: revisa la conexi\xF3n.");
+    return 1;
+  }
+  const local = await readProjectMap(io.homeDir);
+  if (local === null) {
+    io.print("No hay mapa de proyectos ni en tu cuenta ni en este equipo.");
+    return 0;
+  }
+  const pushed = await pushProjectMap(io, env, local);
+  io.print(pushed === "saved" ? "Mapa de este equipo subido a tu cuenta." : pushNotice(pushed) ?? "No se pudo subir el mapa.");
+  return pushed === "saved" ? 0 : 1;
+}
 async function projectCommand(io, action, args) {
+  if (action === "sync") return sync(io, args.env);
   const stored = await readProjectMap(io.homeDir) ?? { env: args.env, default: [], paths: [] };
   const fallback = parseSource(args.flags["default"]);
   const map = fallback === null ? stored : { ...stored, default: [fallback] };
@@ -8322,7 +8433,7 @@ async function projectCommand(io, action, args) {
   }
   const others = map.paths.filter((p) => p.prefix !== prefix);
   if (action === "remove") {
-    await save(io.homeDir, { ...map, paths: others });
+    await saveAndPush(io, args.env, { ...map, paths: others });
     return 0;
   }
   const { tenant, corpus } = args.flags;
@@ -8334,7 +8445,7 @@ async function projectCommand(io, action, args) {
   const existing = map.paths.find((p) => p.prefix === prefix)?.sources ?? [];
   const previous = map.paths.find((p) => p.prefix === prefix)?.capture;
   const keptCapture = capture ?? previous;
-  await save(io.homeDir, { ...map, paths: [...others, { prefix, sources: [{ tenant, corpus }, ...existing.filter((s) => !(s.tenant === tenant && s.corpus === corpus))], ...keptCapture === void 0 ? {} : { capture: keptCapture } }] });
+  await saveAndPush(io, args.env, { ...map, paths: [...others, { prefix, sources: [{ tenant, corpus }, ...existing.filter((s) => !(s.tenant === tenant && s.corpus === corpus))], ...keptCapture === void 0 ? {} : { capture: keptCapture } }] });
   return 0;
 }
 function parseSource(value) {
@@ -8343,7 +8454,7 @@ function parseSource(value) {
 }
 
 // src/commands/source.ts
-import { readFile as readFile9 } from "node:fs/promises";
+import { readFile as readFile10 } from "node:fs/promises";
 import { basename } from "node:path";
 async function sourceCommand(io, args) {
   const [file] = args.positional;
@@ -8353,7 +8464,7 @@ async function sourceCommand(io, args) {
     return 2;
   }
   const form2 = new FormData();
-  form2.set("file", new File([await readFile9(file)], basename(file)));
+  form2.set("file", new File([await readFile10(file)], basename(file)));
   const res = await apiFetch(io, args.env, tenant, "/v1/sources", { method: "POST", body: form2 });
   if (res === null) {
     io.print(loginHint(args.env));
@@ -8368,8 +8479,8 @@ async function sourceCommand(io, args) {
 }
 
 // src/commands/status.ts
-import { mkdir as mkdir6, writeFile as writeFile7 } from "node:fs/promises";
-import { join as join7 } from "node:path";
+import { mkdir as mkdir7, writeFile as writeFile8 } from "node:fs/promises";
+import { join as join8 } from "node:path";
 async function statusCommand(io, args) {
   const resolved = resolveSources(await readProjectMap(io.homeDir), await findRepoConfig(io.cwd), io.cwd, io.homeDir);
   const reports = [];
@@ -8387,9 +8498,9 @@ async function statusCommand(io, args) {
     proposals_awaiting: reports.reduce((n, r) => n + r.health.proposals_awaiting, 0),
     provisionals_expiring: reports.reduce((n, r) => n + r.health.provisionals_expiring, 0)
   };
-  const dir = join7(configDir(io.homeDir), "cache", args.env);
-  await mkdir6(dir, { recursive: true, mode: 448 });
-  await writeFile7(join7(dir, "health.json"), JSON.stringify(totals), { mode: 384 });
+  const dir = join8(configDir(io.homeDir), "cache", args.env);
+  await mkdir7(dir, { recursive: true, mode: 448 });
+  await writeFile8(join8(dir, "health.json"), JSON.stringify(totals), { mode: 384 });
   return 0;
 }
 function describe2(source, h) {
@@ -8404,12 +8515,12 @@ function describe2(source, h) {
 }
 
 // src/commands/statusline.ts
-import { readdir as readdir4, readFile as readFile10 } from "node:fs/promises";
-import { join as join8 } from "node:path";
+import { readdir as readdir4, readFile as readFile11 } from "node:fs/promises";
+import { join as join9 } from "node:path";
 async function newestCopy(dir) {
   const entries = await readdir4(dir, { withFileTypes: true, recursive: true }).catch(() => []);
   const stamps = await Promise.all(entries.filter((e) => e.isFile() && e.name.endsWith(".json") && e.name !== "health.json").map(async (e) => {
-    const raw = await readFile10(join8(e.parentPath, e.name), "utf8").catch(() => "{}");
+    const raw = await readFile11(join9(e.parentPath, e.name), "utf8").catch(() => "{}");
     try {
       return new Date(String(JSON.parse(raw).created_at)).getTime();
     } catch {
@@ -8421,9 +8532,9 @@ async function newestCopy(dir) {
 }
 var age = (ms) => ms < 36e5 ? `${Math.round(ms / 6e4)} min` : ms < 864e5 ? `${Math.round(ms / 36e5)} h` : `${Math.round(ms / 864e5)} d`;
 async function statuslineCommand(io, args) {
-  const cache = join8(configDir(io.homeDir), "cache", args.env);
+  const cache = join9(configDir(io.homeDir), "cache", args.env);
   const newest = await newestCopy(cache);
-  const health = await readFile10(join8(cache, "health.json"), "utf8").then((r) => JSON.parse(r), () => null);
+  const health = await readFile11(join9(cache, "health.json"), "utf8").then((r) => JSON.parse(r), () => null);
   const parts = [newest === null ? "tvk \u25CB sin copia" : `tvk \u25CF copia ${age(io.now().getTime() - newest)}`];
   if (health?.proposals_awaiting !== void 0 && health.proposals_awaiting > 0) parts.push(`cola ${health.proposals_awaiting}`);
   if (health?.provisionals_expiring !== void 0 && health.provisionals_expiring > 0) parts.push(`prov ${health.provisionals_expiring}`);
@@ -8489,7 +8600,7 @@ async function runMcpBridge(io, endpoint, env, tenant = null) {
 
 // src/index.ts
 import { spawn as spawnChild } from "node:child_process";
-import { dirname as dirname3, join as join9 } from "node:path";
+import { dirname as dirname4, join as join10 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 var HOOK_TIMEOUT_MS = 3e3;
@@ -8543,6 +8654,8 @@ function runCommand(command, args) {
       return projectCommand(io, "remove", args);
     case "project:where":
       return projectCommand(io, "where", args);
+    case "project:sync":
+      return projectCommand(io, "sync", args);
     case "source:add":
       return sourceCommand(io, args);
     case "status":
@@ -8587,7 +8700,7 @@ async function main() {
       env: process.env,
       print: io.print,
       // The skills ship next to the bundle: plugins/tarvik/skills for the plugin, skills/ in the npm package.
-      skillsDir: join9(dirname3(fileURLToPath(import.meta.url)), "..", "skills"),
+      skillsDir: join10(dirname4(fileURLToPath(import.meta.url)), "..", "skills"),
       run: (command, cmdArgs) => new Promise((resolve) => {
         const child = spawnChild(command, cmdArgs, { stdio: ["ignore", "pipe", "pipe"] });
         let output2 = "";
