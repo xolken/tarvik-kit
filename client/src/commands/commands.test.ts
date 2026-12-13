@@ -25,6 +25,17 @@ describe('tarvik status', () => {
     expect(lines.join('\n')).toContain('xolken/portal: 2 en la cola');
     expect(JSON.parse(await readFile(join(home, '.config', 'tarvik', 'cache', 'prod', 'health.json'), 'utf8'))).toMatchObject({ proposals_awaiting: 3, provisionals_expiring: 2 });
   });
+
+  it('shows the organization\'s AI spend and the pause, never the environment\'s ceiling (Tarvik V2 1.5)', async () => {
+    const health = { proposals_awaiting: 0, provisionals_expiring: 0, provisionals_expired: 0, open_contradictions: 0, unresolved_links: [], duplicate_titles: [], stale_cards: [], tenant_spend_usd: 2.5, spend_paused: true, vertex_spend_usd: 2.5 };
+    const { home, io, lines } = await setup(() => Response.json(health));
+    await mkdir(join(home, '.config', 'tarvik'), { recursive: true });
+    await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify({ env: 'prod', default: [{ tenant: 'xolken', corpus: 'portal' }], paths: [] }));
+    expect(await statusCommand(io, { env: 'prod', positional: [], flags: {}, switches: [] })).toBe(0);
+    expect(lines.join('\n')).toContain('IA de la organización US$2.50 este mes · en pausa por el límite del servicio');
+    expect(lines.join('\n')).not.toContain('Vertex');
+    expect(lines.join('\n')).not.toContain('undefined');
+  });
 });
 
 const FIXTURE = join(import.meta.dirname, '..', '..', 'test', 'fixtures', 'kb');
