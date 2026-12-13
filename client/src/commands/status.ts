@@ -7,7 +7,11 @@ import { apiFetch, loginHint, type CommandArgs, type CommandIo } from './io.js';
 
 type Health = {
   proposals_awaiting: number; provisionals_expiring: number; provisionals_expired: number; open_contradictions: number;
-  unresolved_links: unknown[]; stale_cards: unknown[]; vertex_spend_usd: number; vertex_ceiling_usd: number;
+  unresolved_links: unknown[]; stale_cards: unknown[];
+  /** Tarvik V2 1.5: the organization's AI spend this month and whether the service's limit paused Preguntar and ingestion. */
+  tenant_spend_usd?: number; spend_paused?: boolean;
+  /** Before Tarvik V2 1.5 (the environment's spend and ceiling); read only when the new fields are missing. */
+  vertex_spend_usd?: number;
 };
 
 /** `tarvik status [--json]`: the health of every source of this folder (spec V1a §6.6), and the totals the status line shows. */
@@ -41,6 +45,7 @@ function describe(source: string, h: Health): string {
     `${h.open_contradictions} contradicciones`,
     `${h.unresolved_links.length} enlaces rotos`,
     `${h.stale_cards.length} fichas viejas`,
-    `Vertex US$${h.vertex_spend_usd.toFixed(2)} de ${h.vertex_ceiling_usd}`,
+    `IA de la organización US$${(h.tenant_spend_usd ?? h.vertex_spend_usd ?? 0).toFixed(2)} este mes`,
+    ...(h.spend_paused === true ? ['en pausa por el límite del servicio'] : []),
   ].join(' · ');
 }

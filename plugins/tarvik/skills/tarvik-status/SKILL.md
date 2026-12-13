@@ -15,5 +15,5 @@ Nunca escribes vigente: esta skill solo lee y propone acciones. Respeta las excl
    - provisionales por vencer y vencidos (se ratifican o archivan en app.tarvik.co → Provisionales);
    - propuestas en la Cola y contradicciones abiertas;
    - enlaces rotos de la importación, títulos duplicados y fichas viejas;
-   - gasto de Vertex del mes contra el techo.
+   - gasto de IA de la organización en el mes y, si aparece, que el límite del servicio pausó Preguntar y la ingesta (los paquetes siguen funcionando).
 3. **Recomienda** máximo tres acciones, en orden de impacto.

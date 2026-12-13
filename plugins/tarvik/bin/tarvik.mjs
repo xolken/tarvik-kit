@@ -8510,7 +8510,8 @@ function describe2(source, h) {
     `${h.open_contradictions} contradicciones`,
     `${h.unresolved_links.length} enlaces rotos`,
     `${h.stale_cards.length} fichas viejas`,
-    `Vertex US$${h.vertex_spend_usd.toFixed(2)} de ${h.vertex_ceiling_usd}`
+    `IA de la organizaci\xF3n US$${(h.tenant_spend_usd ?? h.vertex_spend_usd ?? 0).toFixed(2)} este mes`,
+    ...h.spend_paused === true ? ["en pausa por el l\xEDmite del servicio"] : []
   ].join(" \xB7 ");
 }
 
