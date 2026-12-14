@@ -46,7 +46,7 @@ describe('tarvik mcp (RES-055)', () => {
     const expired = io({ lines: linesOf(init), token: async () => ({ error: 'session_expired' }) });
     await runMcpBridge(expired.value, 'https://api.tarvik.co/mcp', 'prod');
     expect(JSON.parse(expired.written[0] ?? '{}')).toMatchObject({ id: 1, error: { code: -32001, message: 'La autorización de Tarvik venció: corre `tarvik login` para volver a autorizar.' } });
-    const rejected = io({ lines: linesOf(init), responses: [new Response('{}', { status: 401 })] });
+    const rejected = io({ lines: linesOf(init), responses: [Response.json({ error: 'unauthenticated', detail: 'x', reason: 'invalid_credentials' }, { status: 401 })] });
     await runMcpBridge(rejected.value, 'u', 'qa');
     expect(JSON.parse(rejected.written[0] ?? '{}')).toMatchObject({ id: 1, error: { code: -32001, message: expect.stringContaining('venció: corre `tarvik login --env qa`') } });
   });
@@ -63,7 +63,10 @@ describe('tarvik mcp (RES-055)', () => {
   it('turns a 401 and a network failure into JSON-RPC errors for the same id', async () => {
     const unauthorized = io({ lines: linesOf(init), responses: [new Response('{}', { status: 401 })] });
     await runMcpBridge(unauthorized.value, 'u', 'prod');
-    expect(JSON.parse(unauthorized.written[0] ?? '{}')).toMatchObject({ id: 1, error: { code: -32001 } });
+    expect(JSON.parse(unauthorized.written[0] ?? '{}')).toMatchObject({ id: 1, error: { code: -32001, message: 'Tarvik rechazó la llamada: 401' } });
+    const old = io({ lines: linesOf(init), responses: [Response.json({ error: 'unauthenticated', detail: 'Missing or invalid API key' }, { status: 401 })] });
+    await runMcpBridge(old.value, 'u', 'prod');
+    expect(JSON.parse(old.written[0] ?? '{}')).toMatchObject({ id: 1, error: { code: -32001, message: 'Tarvik rechazó la llamada: 401 · Missing or invalid API key' } });
     const down = io({ lines: linesOf(init), fetch: async () => { throw new Error('ECONNRESET'); } });
     await runMcpBridge(down.value, 'u', 'prod');
     expect(JSON.parse(down.written[0] ?? '{}')).toMatchObject({ id: 1, error: { code: -32603, message: expect.stringContaining('ECONNRESET') } });

@@ -2,6 +2,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { configDir, readCredentials, saveCredentials, type Env } from './credentials.js';
 import { BASE_URLS, freshAccessToken } from './login.js';
+import { describeRejection, isSessionRefusal, readRejection } from './commands/io.js';
 import { projectMapPath, readProjectMap, type ProjectMap } from './projects.js';
 
 /**
@@ -10,8 +11,16 @@ import { projectMapPath, readProjectMap, type ProjectMap } from './projects.js';
  * sync saw goes in If-Match, and a 409 means another computer saved first (`tarvik project sync` brings that one).
  */
 export type SyncIo = { homeDir: string; now: () => Date; fetch: (url: string, init?: RequestInit) => Promise<Response> };
-export type PushResult = 'saved' | 'conflict' | 'offline' | 'no_session' | 'session_expired';
-export type PullResult = 'pulled' | 'none' | 'offline' | 'no_session' | 'session_expired';
+/** The account answered with a refusal or an error (RES-078): the Spanish line for it, its reason's or «<acción>: <status> · <detail>». */
+export type Refused = { refused: string };
+export type PushResult = 'saved' | 'conflict' | 'offline' | 'no_session' | 'session_expired' | Refused;
+export type PullResult = 'pulled' | 'none' | 'offline' | 'no_session' | 'session_expired' | Refused;
+
+/** `offline` is only for no answer at all; an answer that is not a success says what the account said. */
+async function refused(env: Env, res: Response, failed: string): Promise<'session_expired' | Refused> {
+  const rejection = await readRejection(res);
+  return isSessionRefusal(rejection) ? 'session_expired' : { refused: describeRejection(env, rejection, null, failed) };
+}
 
 const statePath = (home: string, env: Env): string => join(configDir(home), `projects.sync.${env}.json`);
 
@@ -64,7 +73,7 @@ export async function pushProjectMap(io: SyncIo, env: Env, map: ProjectMap): Pro
   const res = await call(io, env, { method: 'PUT', headers: { 'content-type': 'application/json', 'if-match': etag ?? '*' }, body: JSON.stringify(map) });
   if (typeof res === 'string') return res;
   if (res.status === 409) return 'conflict';
-  if (!res.ok) return 'offline';
+  if (!res.ok) return refused(env, res, 'Tarvik respondió');
   await saveState(io.homeDir, env, { etag: res.headers.get('etag'), checkedAt: io.now().toISOString() });
   return 'saved';
 }
@@ -74,8 +83,7 @@ export async function pullProjectMap(io: SyncIo, env: Env): Promise<PullResult> 
   const res = await call(io, env, { method: 'GET' });
   if (typeof res === 'string') return res;
   if (res.status === 404) { await saveState(io.homeDir, env, { etag: null, checkedAt: io.now().toISOString() }); return 'none'; }
-  if (res.status === 401) return 'session_expired'; // the account refused the access token: same remedy as an expired authorization
-  if (!res.ok) return 'offline';
+  if (!res.ok) return refused(env, res, 'No se pudo leer el mapa de tu cuenta');
   const path = projectMapPath(io.homeDir);
   const previous = await readFile(path, 'utf8').catch(() => null);
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -93,6 +101,7 @@ export async function pullProjectMap(io: SyncIo, env: Env): Promise<PullResult> 
 
 /** What `tarvik project` prints after a push; null when there is nothing to say. */
 export function pushNotice(result: PushResult): string | null {
+  if (typeof result === 'object') return `Mapa guardado en este equipo, pero no en tu cuenta. ${result.refused}`;
   if (result === 'conflict') return 'El mapa de tu cuenta cambió desde otro equipo: corre `tarvik project sync` para traerlo (reemplaza el de este equipo) y repite el cambio.';
   if (result === 'offline') return 'Mapa guardado en este equipo; no se pudo subir a tu cuenta. Se sube con el próximo cambio.';
   return null; // no session or an expired one: the kit works without an account, as before

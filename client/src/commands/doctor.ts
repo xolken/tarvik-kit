@@ -14,6 +14,8 @@ async function sessionProblem(io: CommandIo, env: Env): Promise<string | null> {
   if (token.ok) return null;
   if (token.error === 'not_logged_in') return `sin sesión: corre ${login(env)}`;
   if (token.error === 'session_expired') return `autorización vencida: corre ${login(env)}`;
+  // `unavailable`: the server answered, busy or failing (5xx, 429); only a thrown fetch is no network.
+  if (token.error === 'unavailable') return 'Tarvik respondió con un error al renovar: intenta de nuevo en un momento';
   return 'sin red: no se pudo renovar';
 }
 

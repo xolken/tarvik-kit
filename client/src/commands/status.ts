@@ -36,7 +36,7 @@ export async function statusCommand(io: CommandIo, args: CommandArgs): Promise<n
     }
     const name = `${source.tenant ?? '?'}/${source.corpus}`;
     if (res.ok) { entries.push({ source: name, health: (await res.json()) as Health }); continue; } // shape of /v1/health-report
-    const rejection = await readRejection(res, source.tenant);
+    const rejection = await readRejection(res);
     const message = describeRejection(args.env, rejection, source.tenant, `No se leyó la salud de ${name}`);
     // Refused credentials fail every source alike: say why once. Anything else (one organization that closed the sessions, a
     // corpus that is gone) belongs to its source: the others are still read, and none is skipped silently.

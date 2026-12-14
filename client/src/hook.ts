@@ -6,7 +6,7 @@ import { BASE_URLS, freshAccessToken } from './login.js';
 import { formatMoment, renderPackage } from './render.js';
 import { readProjectMap, resolveSources, SLUG, type RepoConfig, type Source } from './projects.js';
 import { pullProjectMap, shouldPullMissingMap } from './projectSync.js';
-import { isSessionRefusal, parseRejection, rejectionText } from './commands/io.js';
+import { describeRejection, isSessionRefusal, parseRejection } from './commands/io.js';
 
 export type HookIo = {
   cwd: string; homeDir: string; fetch: (url: string, init?: RequestInit) => Promise<Response>; now: () => Date; timeoutMs: number;
@@ -55,7 +55,7 @@ function parseConfig(raw: string): RepoConfig | typeof INVALID | null {
 }
 
 type Fetched = { kind: 'package'; pkg: SealedPackage } | { kind: 'offline' } | { kind: 'unauthenticated' } | { kind: 'tenant_required'; tenants: string[] }
-  /** A refusal a new login alone does not fix (RES-078): the organization closed the sessions, not a member, no organization. */
+  /** Tarvik answered with a refusal a new login alone does not fix, or an error (RES-078): what to say about it. */
   | { kind: 'refused'; message: string };
 const PACKAGE_LISTS = ['scope', 'normative', 'negative', 'support', 'provisional', 'untrusted', 'omitted'] as const;
 
@@ -76,8 +76,7 @@ async function fetchSessionPackage(io: Pick<HookIo, 'homeDir' | 'now'>, env: Env
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token.token}`, ...(source.tenant === null ? {} : { 'tarvik-tenant': source.tenant }) },
       body: JSON.stringify({ mode: 'session', corpus: [source.corpus] }),
     });
-    if (res.status === 401 || res.status === 403) return unauthorized(env, source, res);
-    if (!res.ok) return { kind: 'offline' };
+    if (!res.ok) return refusal(env, source, res);
     const body: unknown = await res.json();
     return isSealedPackage(body) ? { kind: 'package', pkg: body } : { kind: 'offline' }; // anything else is no answer: the copy goes on
   } catch {
@@ -86,15 +85,15 @@ async function fetchSessionPackage(io: Pick<HookIo, 'homeDir' | 'now'>, env: Env
 }
 
 /**
- * A refusal, decided by the server's `reason` (RES-078): «name the tenant» (final review #2), a Spanish line for one a new login alone
- * does not fix, else «log in again». An old server without `reason` lists tenants only with tenant_required.
+ * Tarvik answered, but not with the package: decided by the server's `reason` (RES-078). «Name the tenant» (final review #2),
+ * «log in again» for refused credentials, else one Spanish line: the reason's, or the status and the detail. Never «sin conexión»:
+ * that is only for no answer at all.
  */
-async function unauthorized(env: Env, source: Source, res: Response): Promise<Fetched> {
-  const rejection = parseRejection(res.status, await res.json().catch(() => null), source.tenant);
-  if (rejection.reason === 'tenant_required' || (rejection.reason === null && rejection.tenants.length > 0)) return { kind: 'tenant_required', tenants: rejection.tenants };
+async function refusal(env: Env, source: Source, res: Response): Promise<Fetched> {
+  const rejection = parseRejection(res.status, await res.json().catch(() => null));
+  if (rejection.reason === 'tenant_required') return { kind: 'tenant_required', tenants: rejection.tenants };
   if (isSessionRefusal(rejection)) return { kind: 'unauthenticated' };
-  const message = rejectionText(env, rejection, source.tenant);
-  return message === null ? { kind: res.status === 401 ? 'unauthenticated' : 'offline' } : { kind: 'refused', message };
+  return { kind: 'refused', message: describeRejection(env, rejection, source.tenant, 'Tarvik respondió') };
 }
 
 async function readCache(home: string, env: Env, source: Source): Promise<SealedPackage | null> {
@@ -138,8 +137,9 @@ async function blockFor(io: HookIo, env: Env, source: Source, timed: HookIo['fet
   }
   if (fetched.kind === 'refused') {
     // No closing period after the time: the formatted time already ends in one («p. m.»).
-    if (cached === null) return { text: `Tarvik (${label(source)}): ${fetched.message}`, pkg: null };
-    return { text: renderPackage(cached, `${fetched.message} Uso la copia del ${formatMoment(cached.created_at)}`), pkg: cached };
+    const sentence = fetched.message.endsWith('.') ? fetched.message : `${fetched.message}.`;
+    if (cached === null) return { text: `Tarvik (${label(source)}): ${sentence}`, pkg: null };
+    return { text: renderPackage(cached, `${sentence} Uso la copia del ${formatMoment(cached.created_at)}`), pkg: cached };
   }
   const hasSession = (await readCredentials(io.homeDir, env)) !== null;
   if (cached === null) {

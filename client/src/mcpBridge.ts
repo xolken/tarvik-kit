@@ -1,5 +1,5 @@
 import type { Env } from './credentials.js';
-import { isSessionRefusal, loginHint, parseRejection, rejectionText } from './commands/io.js';
+import { describeRejection, isSessionRefusal, loginHint, parseRejection } from './commands/io.js';
 import type { TokenError } from './login.js';
 
 /**
@@ -57,9 +57,10 @@ async function forward(io: BridgeIo, endpoint: string, env: Env, raw: string, te
     if (res.status === 401) {
       // The token was there and the server refused it: by its `reason` (RES-078), an authorization that expired or was revoked
       // (not a missing login), or one a new login alone does not fix, such as an account in no organization.
-      const rejection = parseRejection(res.status, jsonOrNull(body), tenant);
-      const text = isSessionRefusal(rejection) ? null : rejectionText(env, rejection, tenant);
-      if (isRequest) io.write(errorFor(message.id, SESSION_ERROR, text ?? loginHint(env, 'session_expired')));
+      // Without a reason it is a generic refusal with the status and the server's detail.
+      const rejection = parseRejection(res.status, jsonOrNull(body));
+      const text = describeRejection(env, rejection, tenant, 'Tarvik rechazó la llamada');
+      if (isRequest) io.write(errorFor(message.id, SESSION_ERROR, isSessionRefusal(rejection) ? loginHint(env, 'session_expired') : text));
       return;
     }
     const out = messagesOf(body, res.headers.get('content-type') ?? '');
