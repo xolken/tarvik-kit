@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { apiFetch, loginHint, type CommandArgs, type CommandIo } from './io.js';
+import { apiFetch, loginHint, refusalMessage, type CommandArgs, type CommandIo } from './io.js';
 
 /** `tarvik source add <file> --tenant t`: uploads an original for tarvik-ingest and prints its src_ id (spec V1a §6.5). */
 export async function sourceCommand(io: CommandIo, args: CommandArgs): Promise<number> {
@@ -11,7 +11,7 @@ export async function sourceCommand(io: CommandIo, args: CommandArgs): Promise<n
   form.set('file', new File([await readFile(file)], basename(file)));
   const res = await apiFetch(io, args.env, tenant, '/v1/sources', { method: 'POST', body: form });
   if (typeof res === 'string') { io.print(loginHint(args.env, res)); return 1; }
-  if (!res.ok) { io.print(`No se subió la fuente: ${res.status}`); return 1; }
+  if (!res.ok) { io.print(await refusalMessage(args.env, tenant, res, 'No se subió la fuente')); return 1; }
   io.print(((await res.json()) as { source_id: string }).source_id); // shape of POST /v1/sources
   return 0;
 }

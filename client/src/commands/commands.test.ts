@@ -227,6 +227,88 @@ describe('session hints (V2 2.1)', () => {
   });
 });
 
+describe('the server\'s reason on a refused call (V2 2.1)', () => {
+  const args = { env: 'prod' as const, positional: [], flags: {}, switches: [] };
+  const problem = (status: number, code: string, detail: string, extra: Record<string, unknown> = {}) =>
+    Response.json({ type: `https://tarvik.co/errors/${code}`, title: 'x', status, code, detail, ...extra }, { status, headers: { 'content-type': 'application/problem+json' } });
+  const closed = () => problem(401, 'unauthenticated', 'Sessions closed by the organization; authorize again');
+
+  it('export says the organization closed the sessions, naming the tenant', async () => {
+    const { home, io, lines } = await setup(closed);
+    expect(await exportCommand(io, { ...args, flags: { tenant: 'ana', out: join(home, 'x.zip') } })).toBe(1);
+    expect(lines).toEqual(['Tu organización ana cerró tus sesiones: corre `tarvik login` para volver a autorizar.']);
+  });
+
+  it('source add says it too, with the environment flag', async () => {
+    const { home, io, lines } = await setup(closed);
+    await saveCredentials(home, 'qa', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
+    await writeFile(join(home, 'f.txt'), 'x');
+    expect(await sourceCommand(io, { ...args, env: 'qa', positional: [join(home, 'f.txt')], flags: { tenant: 'ana' } })).toBe(1);
+    expect(lines).toEqual(['Tu organización ana cerró tus sesiones: corre `tarvik login --env qa` para volver a autorizar.']);
+  });
+
+  it('without a tenant it still says why', async () => {
+    const { home, io, lines } = await setup(closed);
+    expect(await exportCommand(io, { ...args, flags: { out: join(home, 'x.zip') } })).toBe(1);
+    expect(lines).toEqual(['Tu organización cerró tus sesiones: corre `tarvik login` para volver a autorizar.']);
+  });
+
+  it('import stops on the first batch with the reason', async () => {
+    const { home, io, lines } = await setup(closed);
+    expect(await importCommand(io, { ...args, positional: [FIXTURE], flags: { tenant: 'xolken', map: await mapFile(home), authority: 'Ana' } })).toBe(1);
+    expect(lines).toEqual(['Tu organización xolken cerró tus sesiones: corre `tarvik login` para volver a autorizar.']);
+  });
+
+  it('status says it instead of skipping the source silently', async () => {
+    const { home, io, lines } = await setup(closed);
+    await mkdir(join(home, '.config', 'tarvik'), { recursive: true });
+    await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify({ env: 'prod', default: [{ tenant: 'xolken', corpus: 'portal' }], paths: [] }));
+    expect(await statusCommand(io, args)).toBe(1);
+    expect(lines).toEqual(['Tu organización xolken cerró tus sesiones: corre `tarvik login` para volver a autorizar.']);
+  });
+
+  it('status reports a source it could not read and exits 1', async () => {
+    const { home, io, lines } = await setup(() => problem(404, 'corpus_not_found', 'No corpus portal'));
+    await mkdir(join(home, '.config', 'tarvik'), { recursive: true });
+    await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify({ env: 'prod', default: [{ tenant: 'xolken', corpus: 'portal' }], paths: [] }));
+    expect(await statusCommand(io, args)).toBe(1);
+    expect(lines).toEqual(['No se leyó la salud de xolken/portal: 404 · No corpus portal']);
+  });
+
+  it('an access token the server refuses reads as an expired authorization', async () => {
+    const { home, io, lines } = await setup(() => problem(401, 'unauthenticated', 'Missing or invalid API key'));
+    expect(await exportCommand(io, { ...args, flags: { tenant: 'ana', out: join(home, 'x.zip') } })).toBe(1);
+    expect(lines).toEqual(['La autorización de Tarvik venció: corre `tarvik login` para volver a autorizar.']);
+  });
+
+  it('a person in several organizations is told to name one', async () => {
+    const { home, io, lines } = await setup(() => problem(401, 'unauthenticated', 'Tarvik-Tenant header required', { tenants: ['ana', 'xolken'] }));
+    expect(await exportCommand(io, { ...args, flags: { out: join(home, 'x.zip') } })).toBe(1);
+    expect(lines).toEqual(['Perteneces a varias organizaciones: indica cuál con --tenant (ana, xolken).']);
+  });
+
+  it('other refusals keep the status and add the server detail', async () => {
+    const forbidden = await setup(() => problem(403, 'insufficient_scope', 'The key cannot export'));
+    expect(await exportCommand(forbidden.io, { ...args, flags: { tenant: 'ana', out: join(forbidden.home, 'x.zip') } })).toBe(1);
+    expect(forbidden.lines).toEqual(['No se exportó: 403 · The key cannot export']);
+
+    const notMember = await setup(() => problem(401, 'unauthenticated', 'Not a member of that tenant'));
+    await writeFile(join(notMember.home, 'f.txt'), 'x');
+    expect(await sourceCommand(notMember.io, { ...args, positional: [join(notMember.home, 'f.txt')], flags: { tenant: 'otra' } })).toBe(1);
+    expect(notMember.lines).toEqual(['No se subió la fuente: 401 · Not a member of that tenant']);
+
+    const bare = await setup(() => new Response('upstream', { status: 502 }));
+    expect(await exportCommand(bare.io, { ...args, flags: { tenant: 'ana', out: join(bare.home, 'x.zip') } })).toBe(1);
+    expect(bare.lines).toEqual(['No se exportó: 502']);
+  });
+
+  it('project sync says the authorization expired when the account answers 401', async () => {
+    const { io, lines } = await setup(() => problem(401, 'unauthenticated', 'A Tarvik login is required'));
+    expect(await projectCommand(io, 'sync', args)).toBe(1);
+    expect(lines).toEqual(['La autorización de Tarvik venció: corre `tarvik login` para volver a autorizar.']);
+  });
+});
+
 describe('tarvik doctor and statusline', () => {
   it('fails without a session for the environment', async () => {
     const { io, lines } = await setup();
