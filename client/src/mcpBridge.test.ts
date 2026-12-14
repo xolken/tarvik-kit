@@ -51,6 +51,15 @@ describe('tarvik mcp (RES-055)', () => {
     expect(JSON.parse(rejected.written[0] ?? '{}')).toMatchObject({ id: 1, error: { code: -32001, message: expect.stringContaining('venció: corre `tarvik login --env qa`') } });
   });
 
+  it('explains a 401 by its `reason` when a new login would not fix it (RES-078)', async () => {
+    const closed = io({ lines: linesOf(init), responses: [Response.json({ error: 'unauthenticated', detail: 'x', reason: 'no_tenant' }, { status: 401 })] });
+    await runMcpBridge(closed.value, 'u', 'prod');
+    expect(JSON.parse(closed.written[0] ?? '{}')).toMatchObject({ id: 1, error: { code: -32001, message: 'Tu cuenta no pertenece a ninguna organización de Tarvik: pide una invitación o entra a https://app.tarvik.co.' } });
+    const bad = io({ lines: linesOf(init), responses: [Response.json({ error: 'unauthenticated', detail: 'x', reason: 'invalid_credentials' }, { status: 401 })] });
+    await runMcpBridge(bad.value, 'u', 'prod');
+    expect(JSON.parse(bad.written[0] ?? '{}')).toMatchObject({ id: 1, error: { code: -32001, message: 'La autorización de Tarvik venció: corre `tarvik login` para volver a autorizar.' } });
+  });
+
   it('turns a 401 and a network failure into JSON-RPC errors for the same id', async () => {
     const unauthorized = io({ lines: linesOf(init), responses: [new Response('{}', { status: 401 })] });
     await runMcpBridge(unauthorized.value, 'u', 'prod');

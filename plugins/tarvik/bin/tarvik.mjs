@@ -7938,41 +7938,69 @@ function loginHint(env, reason = "not_logged_in") {
   if (reason === "unavailable") return "Tarvik no respondi\xF3 al renovar la sesi\xF3n: intenta de nuevo en un momento.";
   return `No hay sesi\xF3n de Tarvik: corre ${loginCommand(env)}.`;
 }
-var UNAUTHENTICATED = "unauthenticated";
-var SESSIONS_CLOSED = "Sessions closed by the organization";
-var TENANT_REQUIRED = "Tarvik-Tenant header required";
-var BAD_TOKEN = /* @__PURE__ */ new Set(["Missing or invalid API key", "A Tarvik login is required"]);
-async function readProblem(res) {
-  const none = { code: null, detail: null, tenants: [] };
-  try {
-    const body = await res.json();
-    if (typeof body !== "object" || body === null) return none;
-    const field2 = (name) => Reflect.get(body, name);
-    const code = field2("code") ?? field2("error");
-    const detail = field2("detail");
-    const tenants = field2("tenants");
-    return {
-      code: typeof code === "string" ? code : null,
-      detail: typeof detail === "string" && detail.length > 0 ? detail : null,
-      tenants: Array.isArray(tenants) ? tenants.filter((t) => typeof t === "string") : []
-    };
-  } catch {
-    return none;
+var LEGACY_DETAILS = [
+  ["Tarvik-Tenant header required", "tenant_required"],
+  ["Missing or invalid API key", "invalid_credentials"],
+  // The kit always sends a token: on the old /v1/me/projects this detail also meant an invalid or expired one.
+  ["A Tarvik login is required", "invalid_credentials"],
+  ["Not a member of any tenant", "no_tenant"]
+];
+function legacyReason(status, code, detail, named) {
+  if (status !== 401 || code !== "unauthenticated" || detail === null) return null;
+  if (detail.startsWith("Sessions closed by the organization")) return { reason: "sessions_closed", tenant: /\(tenant ([^)\s]+)\)/.exec(detail)?.[1] ?? null };
+  if (detail === "Not a member of that tenant") return { reason: named === null ? "no_tenant" : "not_a_member", tenant: null };
+  const known = LEGACY_DETAILS.find(([text]) => text === detail);
+  return known === void 0 ? null : { reason: known[1], tenant: null };
+}
+function parseRejection(status, body, named) {
+  const field2 = (name) => typeof body === "object" && body !== null ? Reflect.get(body, name) : void 0;
+  const text = (value) => typeof value === "string" && value.length > 0 ? value : null;
+  const code = text(field2("code")) ?? text(field2("error"));
+  const detail = text(field2("detail"));
+  const tenants = field2("tenants");
+  const rejection = {
+    status,
+    code,
+    detail,
+    reason: text(field2("reason")),
+    tenant: text(field2("tenant")),
+    tenants: Array.isArray(tenants) ? tenants.filter((t) => typeof t === "string") : []
+  };
+  if (rejection.reason !== null) return rejection;
+  const legacy = legacyReason(status, code, detail, named);
+  return legacy === null ? rejection : { ...rejection, reason: legacy.reason, tenant: rejection.tenant ?? legacy.tenant };
+}
+async function readRejection(res, named) {
+  const body = await res.json().catch(() => null);
+  return parseRejection(res.status, body, named);
+}
+var isKnownReason = (reason) => reason !== null && Object.hasOwn(REASON_TEXT, reason);
+var REASON_TEXT = {
+  invalid_credentials: (env) => loginHint(env, "session_expired"),
+  login_required: (env) => loginHint(env, "not_logged_in"),
+  api_key_not_allowed: (env) => `Esta acci\xF3n es solo para personas y Tarvik recibi\xF3 una llave de API: corre ${loginCommand(env)} para usar tu sesi\xF3n.`,
+  no_tenant: (env) => `Tu cuenta no pertenece a ninguna organizaci\xF3n de Tarvik: pide una invitaci\xF3n o entra a ${BASE_URLS[env].web}.`,
+  not_a_member: (_env, r, named) => {
+    const tenant = r.tenant ?? named;
+    const own = r.tenants.length === 0 ? "" : ` Tus organizaciones: ${r.tenants.join(", ")}.`;
+    return `No eres miembro de ${tenant === null ? "esa organizaci\xF3n" : `la organizaci\xF3n ${tenant}`}: revisa el tenant o pide una invitaci\xF3n a esa organizaci\xF3n.${own}`;
+  },
+  tenant_required: (_env, r) => `Perteneces a varias organizaciones: indica cu\xE1l con --tenant${r.tenants.length === 0 ? "" : ` (${r.tenants.join(", ")})`}.`,
+  sessions_closed: (env, r, named) => {
+    const tenant = r.tenant ?? named;
+    return `Tu organizaci\xF3n ${tenant === null ? "" : `${tenant} `}cerr\xF3 tus sesiones: corre ${loginCommand(env)} para volver a autorizar.`;
   }
+};
+function rejectionText(env, rejection, named) {
+  return isKnownReason(rejection.reason) ? REASON_TEXT[rejection.reason](env, rejection, named) : null;
+}
+function describeRejection(env, rejection, named, failed) {
+  return rejectionText(env, rejection, named) ?? `${failed}: ${rejection.status}${rejection.detail === null ? "" : ` \xB7 ${rejection.detail}`}`;
 }
 async function refusalMessage(env, tenant, res, failed) {
-  const { code, detail, tenants } = await readProblem(res);
-  if (res.status === 401 && code === UNAUTHENTICATED && detail !== null) {
-    if (detail.startsWith(SESSIONS_CLOSED)) {
-      const named = /\(tenant ([^)\s]+)\)/.exec(detail)?.[1] ?? tenant;
-      return `Tu organizaci\xF3n ${named === null ? "" : `${named} `}cerr\xF3 tus sesiones: corre ${loginCommand(env)} para volver a autorizar.`;
-    }
-    if (detail === TENANT_REQUIRED) return `Perteneces a varias organizaciones: indica cu\xE1l con --tenant${tenants.length === 0 ? "" : ` (${tenants.join(", ")})`}.`;
-    if (BAD_TOKEN.has(detail)) return loginHint(env, "session_expired");
-  }
-  return `${failed}: ${res.status}${detail === null ? "" : ` \xB7 ${detail}`}`;
+  return describeRejection(env, await readRejection(res, tenant), tenant, failed);
 }
-var isAccessRefusal = (res) => res.status === 401;
+var isSessionRefusal = (r) => r.reason === "invalid_credentials" || r.reason === "login_required" || r.status === 401 && r.reason === null;
 
 // src/commands/export.ts
 async function exportCommand(io, args) {
@@ -8347,7 +8375,7 @@ async function fetchSessionPackage(io, env, source, timed) {
       headers: { "content-type": "application/json", authorization: `Bearer ${token.token}`, ...source.tenant === null ? {} : { "tarvik-tenant": source.tenant } },
       body: JSON.stringify({ mode: "session", corpus: [source.corpus] })
     });
-    if (res.status === 401) return unauthorized(res);
+    if (res.status === 401 || res.status === 403) return unauthorized(env, source, res);
     if (!res.ok) return { kind: "offline" };
     const body = await res.json();
     return isSealedPackage(body) ? { kind: "package", pkg: body } : { kind: "offline" };
@@ -8355,10 +8383,12 @@ async function fetchSessionPackage(io, env, source, timed) {
     return { kind: "offline" };
   }
 }
-async function unauthorized(res) {
-  const body = await res.json().catch(() => null);
-  const tenants = typeof body === "object" && body !== null ? Reflect.get(body, "tenants") : void 0;
-  return Array.isArray(tenants) ? { kind: "tenant_required", tenants: tenants.map(String) } : { kind: "unauthenticated" };
+async function unauthorized(env, source, res) {
+  const rejection = parseRejection(res.status, await res.json().catch(() => null), source.tenant);
+  if (rejection.reason === "tenant_required" || rejection.reason === null && rejection.tenants.length > 0) return { kind: "tenant_required", tenants: rejection.tenants };
+  if (isSessionRefusal(rejection)) return { kind: "unauthenticated" };
+  const message = rejectionText(env, rejection, source.tenant);
+  return message === null ? { kind: res.status === 401 ? "unauthenticated" : "offline" } : { kind: "refused", message };
 }
 async function readCache(home, env, source) {
   const raw = await readFile8(cachePath(home, env, source.tenant, source.corpus), "utf8").catch(() => null);
@@ -8393,6 +8423,10 @@ async function blockFor(io, env, source, timed, stale) {
   }
   if (fetched.kind === "tenant_required") {
     return { text: `Tarvik: ${label(source)} no dice de qu\xE9 tenant es; nombra el tenant en .claude/tarvik.json o en el mapa: ${fetched.tenants.join(", ")}.`, pkg: cached };
+  }
+  if (fetched.kind === "refused") {
+    if (cached === null) return { text: `Tarvik (${label(source)}): ${fetched.message}`, pkg: null };
+    return { text: renderPackage(cached, `${fetched.message} Uso la copia del ${formatMoment(cached.created_at)}`), pkg: cached };
   }
   const hasSession = await readCredentials(io.homeDir, env) !== null;
   if (cached === null) {
@@ -8543,8 +8577,7 @@ import { mkdir as mkdir7, writeFile as writeFile8 } from "node:fs/promises";
 import { join as join8 } from "node:path";
 async function statusCommand(io, args) {
   const resolved = resolveSources(await readProjectMap(io.homeDir), await findRepoConfig(io.cwd), io.cwd, io.homeDir);
-  const reports = [];
-  const failed = [];
+  const entries = [];
   for (const source of resolved.sources) {
     const res = await apiFetch(io, args.env, source.tenant, `/v1/health-report?corpus=${encodeURIComponent(source.corpus)}`);
     if (typeof res === "string") {
@@ -8553,18 +8586,24 @@ async function statusCommand(io, args) {
     }
     const name = `${source.tenant ?? "?"}/${source.corpus}`;
     if (res.ok) {
-      reports.push({ source: name, health: await res.json() });
+      entries.push({ source: name, health: await res.json() });
       continue;
     }
-    if (isAccessRefusal(res)) {
-      io.print(await refusalMessage(args.env, source.tenant, res, `No se ley\xF3 la salud de ${name}`));
+    const rejection = await readRejection(res, source.tenant);
+    const message = describeRejection(args.env, rejection, source.tenant, `No se ley\xF3 la salud de ${name}`);
+    if (isSessionRefusal(rejection)) {
+      io.print(message);
       return 1;
     }
-    failed.push(await refusalMessage(args.env, source.tenant, res, `No se ley\xF3 la salud de ${name}`));
+    entries.push({ source: name, error: { tenant: source.tenant, corpus: source.corpus, status: rejection.status, code: rejection.code, reason: rejection.reason, message } });
   }
-  if (!args.switches.includes("json")) for (const line of failed) io.print(line);
-  if (args.switches.includes("json")) io.print(JSON.stringify(reports));
-  else for (const { source, health: h } of reports) io.print(describe2(source, h));
+  const reports = entries.flatMap((e) => "health" in e ? [e] : []);
+  const failed = entries.flatMap((e) => "error" in e ? [e.error.message] : []);
+  if (args.switches.includes("json")) io.print(JSON.stringify(entries));
+  else {
+    for (const line of new Set(failed)) io.print(line);
+    for (const { source, health: h } of reports) io.print(describe2(source, h));
+  }
   const totals = {
     proposals_awaiting: reports.reduce((n, r) => n + r.health.proposals_awaiting, 0),
     provisionals_expiring: reports.reduce((n, r) => n + r.health.provisionals_expiring, 0)
@@ -8630,6 +8669,13 @@ function messagesOf(body, contentType) {
   const parsed = JSON.parse(body);
   return (Array.isArray(parsed) ? parsed : [parsed]).map((m) => JSON.stringify(m));
 }
+var jsonOrNull = (body) => {
+  try {
+    return JSON.parse(body);
+  } catch {
+    return null;
+  }
+};
 async function forward(io, endpoint, env, raw, tenant) {
   let message;
   try {
@@ -8650,7 +8696,9 @@ async function forward(io, endpoint, env, raw, tenant) {
     const res = await io.fetch(endpoint, { method: "POST", headers, body: raw });
     const body = await res.text();
     if (res.status === 401) {
-      if (isRequest) io.write(errorFor(message.id, SESSION_ERROR, loginHint(env, "session_expired")));
+      const rejection = parseRejection(res.status, jsonOrNull(body), tenant);
+      const text = isSessionRefusal(rejection) ? null : rejectionText(env, rejection, tenant);
+      if (isRequest) io.write(errorFor(message.id, SESSION_ERROR, text ?? loginHint(env, "session_expired")));
       return;
     }
     const out = messagesOf(body, res.headers.get("content-type") ?? "");

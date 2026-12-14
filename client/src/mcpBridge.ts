@@ -1,5 +1,5 @@
 import type { Env } from './credentials.js';
-import { loginHint } from './commands/io.js';
+import { isSessionRefusal, loginHint, parseRejection, rejectionText } from './commands/io.js';
 import type { TokenError } from './login.js';
 
 /**
@@ -33,6 +33,8 @@ export function messagesOf(body: string, contentType: string): string[] {
   return (Array.isArray(parsed) ? parsed : [parsed]).map((m) => JSON.stringify(m));
 }
 
+const jsonOrNull = (body: string): unknown => { try { return JSON.parse(body) as unknown; } catch { return null; } };
+
 async function forward(io: BridgeIo, endpoint: string, env: Env, raw: string, tenant: string | null): Promise<void> {
   let message: Message;
   try {
@@ -53,8 +55,11 @@ async function forward(io: BridgeIo, endpoint: string, env: Env, raw: string, te
     const res = await io.fetch(endpoint, { method: 'POST', headers, body: raw });
     const body = await res.text();
     if (res.status === 401) {
-      // The token was there and the server refused it: an authorization that expired or was revoked, not a missing login.
-      if (isRequest) io.write(errorFor(message.id, SESSION_ERROR, loginHint(env, 'session_expired')));
+      // The token was there and the server refused it: by its `reason` (RES-078), an authorization that expired or was revoked
+      // (not a missing login), or one a new login alone does not fix, such as an account in no organization.
+      const rejection = parseRejection(res.status, jsonOrNull(body), tenant);
+      const text = isSessionRefusal(rejection) ? null : rejectionText(env, rejection, tenant);
+      if (isRequest) io.write(errorFor(message.id, SESSION_ERROR, text ?? loginHint(env, 'session_expired')));
       return;
     }
     const out = messagesOf(body, res.headers.get('content-type') ?? '');
