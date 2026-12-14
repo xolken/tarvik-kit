@@ -7822,6 +7822,7 @@ var SCOPE = "openid profile email offline_access";
 var SLOW_DOWN_STEP_MS = 5e3;
 var REFRESH_MARGIN_MS = 6e4;
 var TOO_MANY_REQUESTS = 429;
+var SERVER_ERROR = 500;
 var SECOND_MS = 1e3;
 var form = (values) => ({
   method: "POST",
@@ -7886,7 +7887,8 @@ async function refreshOnce(env, io, stored) {
   }
   const latest = await io.load();
   const theirs = latest !== null && latest.refreshToken !== stored.refreshToken && new Date(latest.expiresAt).getTime() - io.now().getTime() > REFRESH_MARGIN_MS;
-  return theirs ? { ok: true, token: latest.accessToken } : { ok: false, error: "session_expired" };
+  if (theirs) return { ok: true, token: latest.accessToken };
+  return { ok: false, error: res.status >= SERVER_ERROR || res.status === TOO_MANY_REQUESTS ? "unavailable" : "session_expired" };
 }
 async function logout(env, io) {
   const stored = await io.load();
@@ -7897,11 +7899,22 @@ async function logout(env, io) {
 }
 
 // src/commands/doctor.ts
+var TIMEOUT_MS = 1e4;
+var login2 = (env) => `\`tarvik login${env === "prod" ? "" : ` --env ${env}`}\``;
+async function sessionProblem(io, env) {
+  const timed = (url, init) => io.fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const token = await freshAccessToken(env, { fetch: timed, now: io.now, load: () => readCredentials(io.homeDir, env), save: (c) => saveCredentials(io.homeDir, env, c) }).catch(() => ({ ok: false, error: "offline" }));
+  if (token.ok) return null;
+  if (token.error === "not_logged_in") return `sin sesi\xF3n: corre ${login2(env)}`;
+  if (token.error === "session_expired") return `autorizaci\xF3n vencida: corre ${login2(env)}`;
+  return "sin red: no se pudo renovar";
+}
 async function doctorCommand(io, args) {
   const checks = [];
-  checks.push([`sesi\xF3n de ${args.env}`, await readCredentials(io.homeDir, args.env) !== null]);
+  const session = await sessionProblem(io, args.env);
+  checks.push([`sesi\xF3n de ${args.env}${session === null ? "" : ` (${session})`}`, session === null]);
   checks.push(["mapa de proyectos (~/.config/tarvik/projects.json)", await readProjectMap(io.homeDir) !== null]);
-  const mcp = await io.fetch(`${BASE_URLS[args.env].api}/mcp`, { method: "GET", signal: AbortSignal.timeout(1e4) }).then((r) => r.status, () => 0);
+  const mcp = await io.fetch(`${BASE_URLS[args.env].api}/mcp`, { method: "GET", signal: AbortSignal.timeout(TIMEOUT_MS) }).then((r) => r.status, () => 0);
   checks.push([`MCP alcanzable (${BASE_URLS[args.env].api}/mcp)`, mcp === 401 || mcp === 405]);
   for (const [name, ok] of checks) io.print(`${ok ? "\u2713" : "\u2717"} ${name}`);
   return checks.every(([, ok]) => ok) ? 0 : 1;
@@ -7913,13 +7926,18 @@ import { writeFile as writeFile4 } from "node:fs/promises";
 // src/commands/io.ts
 async function apiFetch(io, env, tenant, path, init = {}) {
   const token = await freshAccessToken(env, { fetch: io.fetch, now: io.now, load: () => readCredentials(io.homeDir, env), save: (c) => saveCredentials(io.homeDir, env, c) });
-  if (!token.ok) return null;
+  if (!token.ok) return token.error;
   const headers = new Headers(init.headers);
   headers.set("authorization", `Bearer ${token.token}`);
   if (tenant !== null) headers.set("tarvik-tenant", tenant);
   return io.fetch(`${BASE_URLS[env].api}${path}`, { ...init, headers });
 }
-var loginHint = (env) => `No hay sesi\xF3n de Tarvik: corre \`tarvik login${env === "prod" ? "" : ` --env ${env}`}\`.`;
+var loginCommand = (env) => `\`tarvik login${env === "prod" ? "" : ` --env ${env}`}\``;
+function loginHint(env, reason = "not_logged_in") {
+  if (reason === "session_expired") return `La autorizaci\xF3n de Tarvik venci\xF3: corre ${loginCommand(env)} para volver a autorizar.`;
+  if (reason === "unavailable") return "Tarvik no respondi\xF3 al renovar la sesi\xF3n: intenta de nuevo en un momento.";
+  return `No hay sesi\xF3n de Tarvik: corre ${loginCommand(env)}.`;
+}
 
 // src/commands/export.ts
 async function exportCommand(io, args) {
@@ -7929,8 +7947,8 @@ async function exportCommand(io, args) {
     return 2;
   }
   const res = await apiFetch(io, args.env, args.flags["tenant"] ?? null, "/v1/export");
-  if (res === null) {
-    io.print(loginHint(args.env));
+  if (typeof res === "string") {
+    io.print(loginHint(args.env, res));
     return 1;
   }
   if (!res.ok) {
@@ -8047,8 +8065,8 @@ async function importCommand(io, args) {
   for (let i = 0; i < notes.length; i += size) {
     const body = { ...importId === void 0 ? {} : { import_id: importId }, authority, notes: notes.slice(i, i + size).map(toWire) };
     const res = await apiFetch(io, args.env, tenant, `/v1/imports${dryRun ? "?dry_run=true" : ""}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    if (res === null) {
-      io.print(loginHint(args.env));
+    if (typeof res === "string") {
+      io.print(loginHint(args.env, res));
       return 1;
     }
     if (!res.ok) {
@@ -8078,7 +8096,7 @@ function verifyReport(io, pending, skipped) {
 async function sendLinks(io, args, tenant, importId, notes, skipped) {
   const links = notes.flatMap((n) => n.links.map((target) => ({ from: n.path, target })));
   const res = await apiFetch(io, args.env, tenant, `/v1/imports/${importId}/links`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ links }) });
-  if (res === null || !res.ok) {
+  if (typeof res === "string" || !res.ok) {
     io.print("No se pudieron enviar los enlaces; repite la importaci\xF3n (lo ya importado se omite).");
     return 1;
   }
@@ -8189,8 +8207,8 @@ async function shouldPullMissingMap(home, env, now) {
   }
 }
 async function call(io, env, init) {
-  const token = await freshAccessToken(env, { fetch: io.fetch, now: io.now, load: () => readCredentials(io.homeDir, env), save: (c) => saveCredentials(io.homeDir, env, c) }).catch(() => ({ ok: false }));
-  if (!token.ok) return "no_session";
+  const token = await freshAccessToken(env, { fetch: io.fetch, now: io.now, load: () => readCredentials(io.homeDir, env), save: (c) => saveCredentials(io.homeDir, env, c) }).catch(() => ({ ok: false, error: "not_logged_in" }));
+  if (!token.ok) return token.error === "session_expired" ? "session_expired" : "no_session";
   const headers = new Headers(init.headers);
   headers.set("authorization", `Bearer ${token.token}`);
   try {
@@ -8243,7 +8261,7 @@ var NO_TENANT = "_";
 var PRECEDENCE = "Si una regla de la organizaci\xF3n y una personal chocan, gana la de la organizaci\xF3n; las personales solo pueden agregar exigencias.";
 var RULES_OVER_BUDGET = "\u26A0 Las reglas vigentes no caben en el presupuesto de la sesi\xF3n: llegan completas, pero sin fichas del proyecto.";
 var cachePath = (home, env, tenant, corpus) => join7(configDir(home), "cache", env, tenant ?? NO_TENANT, `${corpus}.json`);
-var loginCommand = (env) => env === "prod" ? "tarvik login" : `tarvik login --env ${env}`;
+var loginCommand2 = (env) => env === "prod" ? "tarvik login" : `tarvik login --env ${env}`;
 var label = (s) => s.tenant === null ? s.corpus : `${s.tenant}/${s.corpus}`;
 async function findRepoConfig(cwd) {
   const config = await findConfig(cwd);
@@ -8336,10 +8354,10 @@ async function blockFor(io, env, source, timed, stale) {
   }
   const hasSession = await readCredentials(io.homeDir, env) !== null;
   if (cached === null) {
-    const text = fetched.kind === "unauthenticated" || !hasSession ? `Tarvik: no hay sesi\xF3n ni copia local del corpus ${label(source)}. Corre \`${loginCommand(env)}\`.` : `Tarvik: sin conexi\xF3n y sin copia local del corpus ${label(source)}.`;
+    const text = fetched.kind === "unauthenticated" || !hasSession ? `Tarvik: no hay sesi\xF3n ni copia local del corpus ${label(source)}. Corre \`${loginCommand2(env)}\`.` : `Tarvik: sin conexi\xF3n y sin copia local del corpus ${label(source)}.`;
     return { text, pkg: null };
   }
-  const note = fetched.kind === "unauthenticated" ? `Sesi\xF3n vencida: corre \`${loginCommand(env)}\`. Uso la copia del ${formatMoment(cached.created_at)}` : `Sin conexi\xF3n con Tarvik: copia del ${formatMoment(cached.created_at)}`;
+  const note = fetched.kind === "unauthenticated" ? `Sesi\xF3n vencida: corre \`${loginCommand2(env)}\`. Uso la copia del ${formatMoment(cached.created_at)}` : `Sin conexi\xF3n con Tarvik: copia del ${formatMoment(cached.created_at)}`;
   return { text: renderPackage(cached, note), pkg: cached };
 }
 var output = (context) => ({ stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }), exitCode: 0 });
@@ -8395,8 +8413,8 @@ async function sync(io, env) {
     io.print("Mapa de proyectos tra\xEDdo de tu cuenta.");
     return 0;
   }
-  if (pulled === "no_session") {
-    io.print(`No hay sesi\xF3n de Tarvik: corre \`tarvik login${env === "prod" ? "" : ` --env ${env}`}\`.`);
+  if (pulled === "no_session" || pulled === "session_expired") {
+    io.print(loginHint(env, pulled === "no_session" ? "not_logged_in" : pulled));
     return 1;
   }
   if (pulled === "offline") {
@@ -8466,8 +8484,8 @@ async function sourceCommand(io, args) {
   const form2 = new FormData();
   form2.set("file", new File([await readFile10(file)], basename(file)));
   const res = await apiFetch(io, args.env, tenant, "/v1/sources", { method: "POST", body: form2 });
-  if (res === null) {
-    io.print(loginHint(args.env));
+  if (typeof res === "string") {
+    io.print(loginHint(args.env, res));
     return 1;
   }
   if (!res.ok) {
@@ -8486,8 +8504,8 @@ async function statusCommand(io, args) {
   const reports = [];
   for (const source of resolved.sources) {
     const res = await apiFetch(io, args.env, source.tenant, `/v1/health-report?corpus=${encodeURIComponent(source.corpus)}`);
-    if (res === null) {
-      io.print(loginHint(args.env));
+    if (typeof res === "string") {
+      io.print(loginHint(args.env, res));
       return 1;
     }
     if (res.ok) reports.push({ source: `${source.tenant ?? "?"}/${source.corpus}`, health: await res.json() });
@@ -8569,8 +8587,8 @@ async function forward(io, endpoint, env, raw, tenant) {
   }
   const isRequest = message.id !== void 0 && message.id !== null && typeof message.method === "string";
   const token = await io.token();
-  if (token === null) {
-    if (isRequest) io.write(errorFor(message.id, SESSION_ERROR, loginHint(env)));
+  if (typeof token !== "string") {
+    if (isRequest) io.write(errorFor(message.id, SESSION_ERROR, loginHint(env, token.error)));
     return;
   }
   const headers = { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" };
@@ -8579,7 +8597,7 @@ async function forward(io, endpoint, env, raw, tenant) {
     const res = await io.fetch(endpoint, { method: "POST", headers, body: raw });
     const body = await res.text();
     if (res.status === 401) {
-      if (isRequest) io.write(errorFor(message.id, SESSION_ERROR, loginHint(env)));
+      if (isRequest) io.write(errorFor(message.id, SESSION_ERROR, loginHint(env, "session_expired")));
       return;
     }
     const out = messagesOf(body, res.headers.get("content-type") ?? "");
@@ -8734,8 +8752,8 @@ async function main() {
       },
       fetch: (url, init) => fetch(url, init),
       token: async () => {
-        const t = await freshAccessToken(args.env, io);
-        return t.ok ? t.token : null;
+        const t = await freshAccessToken(args.env, io).catch(() => ({ ok: false, error: "unavailable" }));
+        return t.ok ? t.token : { error: t.error };
       }
     }, `${BASE_URLS[args.env].api}/mcp`, args.env, args.tenant);
     return 0;

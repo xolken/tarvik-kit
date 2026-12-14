@@ -131,6 +131,15 @@ describe('freshAccessToken', () => {
     await revoked.value.save(stored('2026-12-03T14:00:00.000Z'));
     expect(await freshAccessToken('qa', revoked.value)).toEqual({ ok: false, error: 'session_expired' });
   });
+
+  it('tells a server that does not answer apart from an authorization that expired (V2 2.1)', async () => {
+    const down = io([{ status: 503, body: { error: 'temporarily_unavailable' } }]);
+    await down.value.save(stored('2026-12-03T14:00:00.000Z'));
+    expect(await freshAccessToken('qa', down.value)).toEqual({ ok: false, error: 'unavailable' });
+    const limited = io([{ status: 429, body: {} }]);
+    await limited.value.save(stored('2026-12-03T14:00:00.000Z'));
+    expect(await freshAccessToken('qa', limited.value)).toEqual({ ok: false, error: 'unavailable' });
+  });
 });
 
 describe('logout', () => {

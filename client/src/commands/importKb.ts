@@ -25,7 +25,7 @@ export async function importCommand(io: CommandIo, args: CommandArgs): Promise<n
   for (let i = 0; i < notes.length; i += size) {
     const body = { ...(importId === undefined ? {} : { import_id: importId }), authority, notes: notes.slice(i, i + size).map(toWire) };
     const res = await apiFetch(io, args.env, tenant, `/v1/imports${dryRun ? '?dry_run=true' : ''}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    if (res === null) { io.print(loginHint(args.env)); return 1; }
+    if (typeof res === 'string') { io.print(loginHint(args.env, res)); return 1; }
     if (!res.ok) { io.print(`La importación falló en el lote ${i / size + 1}: ${res.status} ${await res.text()}`); return 1; }
     const batch = (await res.json()) as Batch; // shape of POST /v1/imports
     if (!dryRun) importId ??= batch.import_id;
@@ -52,7 +52,7 @@ function verifyReport(io: CommandIo, pending: string[], skipped: { path: string;
 async function sendLinks(io: CommandIo, args: CommandArgs, tenant: string, importId: string, notes: ImportNote[], skipped: { path: string; reason: string }[]): Promise<number> {
   const links = notes.flatMap((n) => n.links.map((target) => ({ from: n.path, target })));
   const res = await apiFetch(io, args.env, tenant, `/v1/imports/${importId}/links`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ links }) });
-  if (res === null || !res.ok) { io.print('No se pudieron enviar los enlaces; repite la importación (lo ya importado se omite).'); return 1; }
+  if (typeof res === 'string' || !res.ok) { io.print('No se pudieron enviar los enlaces; repite la importación (lo ya importado se omite).'); return 1; }
   const report = (await res.json()) as { linked: number; unresolved_links: { from: string; target: string }[] }; // shape of the links endpoint
   io.print(`Enlaces: ${report.linked} · sin resolver: ${report.unresolved_links.length}`);
   for (const l of report.unresolved_links) io.print(`  ${l.from} → [[${l.target}]]`);

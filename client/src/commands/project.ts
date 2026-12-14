@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { defaultCapture, projectMapPath, readProjectMap, resolveSources, type ProjectMap, type Source } from '../projects.js';
 import { findRepoConfig } from '../hook.js';
 import { pullProjectMap, pushNotice, pushProjectMap } from '../projectSync.js';
-import type { CommandArgs, CommandIo } from './io.js';
+import { loginHint, type CommandArgs, type CommandIo } from './io.js';
 
 const tilde = (path: string, home: string): string => (path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path);
 const describe = (sources: Source[]): string => sources.map((s) => `${s.tenant ?? '?'}/${s.corpus}`).join(' + ');
@@ -25,7 +25,7 @@ async function saveAndPush(io: CommandIo, env: CommandArgs['env'], map: ProjectM
 async function sync(io: CommandIo, env: CommandArgs['env']): Promise<number> {
   const pulled = await pullProjectMap(io, env);
   if (pulled === 'pulled') { io.print('Mapa de proyectos traído de tu cuenta.'); return 0; }
-  if (pulled === 'no_session') { io.print(`No hay sesión de Tarvik: corre \`tarvik login${env === 'prod' ? '' : ` --env ${env}`}\`.`); return 1; }
+  if (pulled === 'no_session' || pulled === 'session_expired') { io.print(loginHint(env, pulled === 'no_session' ? 'not_logged_in' : pulled)); return 1; }
   if (pulled === 'offline') { io.print('No se pudo leer el mapa de tu cuenta: revisa la conexión.'); return 1; }
   const local = await readProjectMap(io.homeDir);
   if (local === null) { io.print('No hay mapa de proyectos ni en tu cuenta ni en este equipo.'); return 0; }

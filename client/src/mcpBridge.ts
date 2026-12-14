@@ -1,5 +1,6 @@
 import type { Env } from './credentials.js';
 import { loginHint } from './commands/io.js';
+import type { TokenError } from './login.js';
 
 /**
  * `tarvik mcp` (RES-055): a stdio MCP server that forwards each JSON-RPC message to the remote MCP with the CLI's own session, so a
@@ -10,8 +11,8 @@ export type BridgeIo = {
   lines: AsyncIterable<string>;
   write: (line: string) => void;
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
-  /** The access token, refreshed when needed; null when there is no usable session. */
-  token: () => Promise<string | null>;
+  /** The access token, refreshed when needed; why there is no usable session otherwise. */
+  token: () => Promise<string | { error: TokenError }>;
 };
 
 const SESSION_ERROR = -32001;
@@ -42,8 +43,8 @@ async function forward(io: BridgeIo, endpoint: string, env: Env, raw: string, te
   }
   const isRequest = message.id !== undefined && message.id !== null && typeof message.method === 'string';
   const token = await io.token();
-  if (token === null) {
-    if (isRequest) io.write(errorFor(message.id, SESSION_ERROR, loginHint(env)));
+  if (typeof token !== 'string') {
+    if (isRequest) io.write(errorFor(message.id, SESSION_ERROR, loginHint(env, token.error)));
     return;
   }
   const headers: Record<string, string> = { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
@@ -52,7 +53,8 @@ async function forward(io: BridgeIo, endpoint: string, env: Env, raw: string, te
     const res = await io.fetch(endpoint, { method: 'POST', headers, body: raw });
     const body = await res.text();
     if (res.status === 401) {
-      if (isRequest) io.write(errorFor(message.id, SESSION_ERROR, loginHint(env)));
+      // The token was there and the server refused it: an authorization that expired or was revoked, not a missing login.
+      if (isRequest) io.write(errorFor(message.id, SESSION_ERROR, loginHint(env, 'session_expired')));
       return;
     }
     const out = messagesOf(body, res.headers.get('content-type') ?? '');

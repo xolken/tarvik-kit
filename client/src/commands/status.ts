@@ -20,8 +20,8 @@ export async function statusCommand(io: CommandIo, args: CommandArgs): Promise<n
   const reports: { source: string; health: Health }[] = [];
   for (const source of resolved.sources) {
     const res = await apiFetch(io, args.env, source.tenant, `/v1/health-report?corpus=${encodeURIComponent(source.corpus)}`);
-    if (res === null) {
-      io.print(loginHint(args.env));
+    if (typeof res === 'string') {
+      io.print(loginHint(args.env, res));
       return 1;
     }
     if (res.ok) reports.push({ source: `${source.tenant ?? '?'}/${source.corpus}`, health: (await res.json()) as Health }); // shape of /v1/health-report
