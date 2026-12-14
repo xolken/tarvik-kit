@@ -7938,6 +7938,41 @@ function loginHint(env, reason = "not_logged_in") {
   if (reason === "unavailable") return "Tarvik no respondi\xF3 al renovar la sesi\xF3n: intenta de nuevo en un momento.";
   return `No hay sesi\xF3n de Tarvik: corre ${loginCommand(env)}.`;
 }
+var UNAUTHENTICATED = "unauthenticated";
+var SESSIONS_CLOSED = "Sessions closed by the organization";
+var TENANT_REQUIRED = "Tarvik-Tenant header required";
+var BAD_TOKEN = /* @__PURE__ */ new Set(["Missing or invalid API key", "A Tarvik login is required"]);
+async function readProblem(res) {
+  const none = { code: null, detail: null, tenants: [] };
+  try {
+    const body = await res.json();
+    if (typeof body !== "object" || body === null) return none;
+    const field2 = (name) => Reflect.get(body, name);
+    const code = field2("code") ?? field2("error");
+    const detail = field2("detail");
+    const tenants = field2("tenants");
+    return {
+      code: typeof code === "string" ? code : null,
+      detail: typeof detail === "string" && detail.length > 0 ? detail : null,
+      tenants: Array.isArray(tenants) ? tenants.filter((t) => typeof t === "string") : []
+    };
+  } catch {
+    return none;
+  }
+}
+async function refusalMessage(env, tenant, res, failed) {
+  const { code, detail, tenants } = await readProblem(res);
+  if (res.status === 401 && code === UNAUTHENTICATED && detail !== null) {
+    if (detail.startsWith(SESSIONS_CLOSED)) {
+      const named = /\(tenant ([^)\s]+)\)/.exec(detail)?.[1] ?? tenant;
+      return `Tu organizaci\xF3n ${named === null ? "" : `${named} `}cerr\xF3 tus sesiones: corre ${loginCommand(env)} para volver a autorizar.`;
+    }
+    if (detail === TENANT_REQUIRED) return `Perteneces a varias organizaciones: indica cu\xE1l con --tenant${tenants.length === 0 ? "" : ` (${tenants.join(", ")})`}.`;
+    if (BAD_TOKEN.has(detail)) return loginHint(env, "session_expired");
+  }
+  return `${failed}: ${res.status}${detail === null ? "" : ` \xB7 ${detail}`}`;
+}
+var isAccessRefusal = (res) => res.status === 401;
 
 // src/commands/export.ts
 async function exportCommand(io, args) {
@@ -7946,13 +7981,14 @@ async function exportCommand(io, args) {
     io.print("Uso: tarvik export --tenant <t> --out <archivo.zip>");
     return 2;
   }
-  const res = await apiFetch(io, args.env, args.flags["tenant"] ?? null, "/v1/export");
+  const tenant = args.flags["tenant"] ?? null;
+  const res = await apiFetch(io, args.env, tenant, "/v1/export");
   if (typeof res === "string") {
     io.print(loginHint(args.env, res));
     return 1;
   }
   if (!res.ok) {
-    io.print(`No se export\xF3: ${res.status}`);
+    io.print(await refusalMessage(args.env, tenant, res, "No se export\xF3"));
     return 1;
   }
   await writeFile4(out, new Uint8Array(await res.arrayBuffer()), { mode: 384 });
@@ -8070,7 +8106,7 @@ async function importCommand(io, args) {
       return 1;
     }
     if (!res.ok) {
-      io.print(`La importaci\xF3n fall\xF3 en el lote ${i / size + 1}: ${res.status} ${await res.text()}`);
+      io.print(await refusalMessage(args.env, tenant, res, `La importaci\xF3n fall\xF3 en el lote ${i / size + 1}`));
       return 1;
     }
     const batch = await res.json();
@@ -8096,8 +8132,13 @@ function verifyReport(io, pending, skipped) {
 async function sendLinks(io, args, tenant, importId, notes, skipped) {
   const links = notes.flatMap((n) => n.links.map((target) => ({ from: n.path, target })));
   const res = await apiFetch(io, args.env, tenant, `/v1/imports/${importId}/links`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ links }) });
-  if (typeof res === "string" || !res.ok) {
-    io.print("No se pudieron enviar los enlaces; repite la importaci\xF3n (lo ya importado se omite).");
+  if (typeof res === "string") {
+    io.print(loginHint(args.env, res));
+    return 1;
+  }
+  if (!res.ok) {
+    io.print(await refusalMessage(args.env, tenant, res, "No se pudieron enviar los enlaces"));
+    io.print("Repite la importaci\xF3n: lo ya importado se omite.");
     return 1;
   }
   const report = await res.json();
@@ -8233,6 +8274,7 @@ async function pullProjectMap(io, env) {
     await saveState(io.homeDir, env, { etag: null, checkedAt: io.now().toISOString() });
     return "none";
   }
+  if (res.status === 401) return "session_expired";
   if (!res.ok) return "offline";
   const path = projectMapPath(io.homeDir);
   const previous = await readFile7(path, "utf8").catch(() => null);
@@ -8489,7 +8531,7 @@ async function sourceCommand(io, args) {
     return 1;
   }
   if (!res.ok) {
-    io.print(`No se subi\xF3 la fuente: ${res.status}`);
+    io.print(await refusalMessage(args.env, tenant, res, "No se subi\xF3 la fuente"));
     return 1;
   }
   io.print((await res.json()).source_id);
@@ -8502,14 +8544,25 @@ import { join as join8 } from "node:path";
 async function statusCommand(io, args) {
   const resolved = resolveSources(await readProjectMap(io.homeDir), await findRepoConfig(io.cwd), io.cwd, io.homeDir);
   const reports = [];
+  const failed = [];
   for (const source of resolved.sources) {
     const res = await apiFetch(io, args.env, source.tenant, `/v1/health-report?corpus=${encodeURIComponent(source.corpus)}`);
     if (typeof res === "string") {
       io.print(loginHint(args.env, res));
       return 1;
     }
-    if (res.ok) reports.push({ source: `${source.tenant ?? "?"}/${source.corpus}`, health: await res.json() });
+    const name = `${source.tenant ?? "?"}/${source.corpus}`;
+    if (res.ok) {
+      reports.push({ source: name, health: await res.json() });
+      continue;
+    }
+    if (isAccessRefusal(res)) {
+      io.print(await refusalMessage(args.env, source.tenant, res, `No se ley\xF3 la salud de ${name}`));
+      return 1;
+    }
+    failed.push(await refusalMessage(args.env, source.tenant, res, `No se ley\xF3 la salud de ${name}`));
   }
+  if (!args.switches.includes("json")) for (const line of failed) io.print(line);
   if (args.switches.includes("json")) io.print(JSON.stringify(reports));
   else for (const { source, health: h } of reports) io.print(describe2(source, h));
   const totals = {
@@ -8519,7 +8572,7 @@ async function statusCommand(io, args) {
   const dir = join8(configDir(io.homeDir), "cache", args.env);
   await mkdir7(dir, { recursive: true, mode: 448 });
   await writeFile8(join8(dir, "health.json"), JSON.stringify(totals), { mode: 384 });
-  return 0;
+  return failed.length === 0 ? 0 : 1;
 }
 function describe2(source, h) {
   return [

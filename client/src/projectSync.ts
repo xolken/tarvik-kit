@@ -74,6 +74,7 @@ export async function pullProjectMap(io: SyncIo, env: Env): Promise<PullResult> 
   const res = await call(io, env, { method: 'GET' });
   if (typeof res === 'string') return res;
   if (res.status === 404) { await saveState(io.homeDir, env, { etag: null, checkedAt: io.now().toISOString() }); return 'none'; }
+  if (res.status === 401) return 'session_expired'; // the account refused the access token: same remedy as an expired authorization
   if (!res.ok) return 'offline';
   const path = projectMapPath(io.homeDir);
   const previous = await readFile(path, 'utf8').catch(() => null);
