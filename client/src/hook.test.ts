@@ -95,7 +95,7 @@ describe('runSessionStartHook', () => {
     const { home, cwd } = await repo({ corpus: 'tarvik', env: 'qa' });
     await saveCredentials(home, 'qa', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
     await runSessionStartHook(io({ cwd, homeDir: home }));
-    const out = await runSessionStartHook(io({ cwd, homeDir: home, fetch: async () => new Response('{}', { status: 401 }) }));
+    const out = await runSessionStartHook(io({ cwd, homeDir: home, fetch: async () => Response.json({ code: 'unauthenticated', detail: 'x', reason: 'invalid_credentials' }, { status: 401 }) }));
     expect(contextOf(out.stdout)).toContain('Sesión vencida: corre `tarvik login --env qa`. Uso la copia del 12 nov 2026, 2:31 p. m.');
     expect(contextOf(out.stdout)).not.toContain('m..');
     expect(contextOf(out.stdout)).toContain('RES-019');
@@ -270,15 +270,6 @@ describe('session start hook on a computer without the map (RES-069)', () => {
 });
 
 describe('session start hook when the tenant is missing (final review #2)', () => {
-  it('says which tenants to name instead of asking to log in again', async () => {
-    const { home, cwd } = await repo({ corpus: 'tarvik', env: 'qa' });
-    await saveCredentials(home, 'qa', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
-    const fetch = async () => Response.json({ code: 'unauthenticated', detail: 'Tarvik-Tenant header required', tenants: ['xolken', 'ana'] }, { status: 401 });
-    const context = contextOf((await runSessionStartHook(io({ cwd, homeDir: home, fetch }))).stdout);
-    expect(context).toContain('nombra el tenant en .claude/tarvik.json o en el mapa: xolken, ana');
-    expect(context).not.toContain('tarvik login');
-  });
-
   it('reads tenant_required from `reason`, with the tenants the server lists (RES-078)', async () => {
     const { home, cwd } = await repo({ corpus: 'tarvik', env: 'qa' });
     await saveCredentials(home, 'qa', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
@@ -304,5 +295,25 @@ describe('session start hook on a refusal that a new login does not fix (RES-078
     const fetch = async () => Response.json({ code: 'unauthenticated', detail: 'x', reason: 'not_a_member' }, { status: 401 });
     expect(contextOf((await runSessionStartHook(io({ cwd, homeDir: home, fetch }))).stdout))
       .toBe('Tarvik (otra/tarvik): No eres miembro de la organización otra: revisa el tenant o pide una invitación a esa organización.');
+  });
+
+  it('a refusal without reason, or a server error, is said with its status, not as «sin conexión» (RES-078)', async () => {
+    const { home, cwd } = await repo({ corpus: 'tarvik', tenant: 'xolken', env: 'qa' });
+    await saveCredentials(home, 'qa', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
+    const old = async () => Response.json({ code: 'unauthenticated', detail: 'Tarvik-Tenant header required', tenants: ['xolken', 'ana'] }, { status: 401 });
+    expect(contextOf((await runSessionStartHook(io({ cwd, homeDir: home, fetch: old }))).stdout))
+      .toBe('Tarvik (xolken/tarvik): Tarvik respondió: 401 · Tarvik-Tenant header required.');
+    await runSessionStartHook(io({ cwd, homeDir: home }));
+    const down = async () => Response.json({ code: 'unavailable', detail: 'Try later' }, { status: 503 });
+    const context = contextOf((await runSessionStartHook(io({ cwd, homeDir: home, fetch: down }))).stdout);
+    expect(context).toContain('Tarvik respondió: 503 · Try later. Uso la copia del');
+    expect(context).not.toContain('Sin conexión');
+  });
+
+  it('a network failure is still «sin conexión»', async () => {
+    const { home, cwd } = await repo({ corpus: 'tarvik', tenant: 'xolken' });
+    await saveCredentials(home, 'prod', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
+    const fetch = async () => { throw new TypeError('fetch failed'); };
+    expect(contextOf((await runSessionStartHook(io({ cwd, homeDir: home, fetch }))).stdout)).toBe('Tarvik: sin conexión y sin copia local del corpus xolken/tarvik.');
   });
 });

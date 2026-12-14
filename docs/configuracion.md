@@ -58,7 +58,7 @@ Si el archivo está mal formado, se trata como si no existiera: el arranque nunc
 
 El mapa también se guarda en tu cuenta de Tarvik, para que otro equipo lo recupere:
 
-- `tarvik project add` y `tarvik project remove` lo suben después de cada cambio. Sin sesión o sin red, el cambio queda solo en este equipo.
+- `tarvik project add` y `tarvik project remove` lo suben después de cada cambio. Sin sesión o sin red, el cambio queda solo en este equipo. Si tu cuenta lo rechaza, el aviso dice por qué.
 - En un equipo sin mapa, el arranque lo trae de tu cuenta (como mucho una vez al día si tu cuenta no tiene uno).
 - `tarvik project sync` trae el de tu cuenta y **reemplaza** el de este equipo; si tu cuenta no tiene mapa, sube el de este equipo.
 - Si otro equipo lo cambió después de tu última sincronización, el cambio local no se sube: corre `tarvik project sync` y repítelo.

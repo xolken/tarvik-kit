@@ -27,7 +27,7 @@ El formato del mapa y el orden en que se resuelven las fuentes están en [config
 
 | Comando | Qué hace |
 |---|---|
-| `tarvik status [--json]` | Salud de cada fuente de la carpeta: propuestas en la cola, provisionales por vencer, contradicciones, enlaces rotos y fichas viejas. Una fuente que no se pudo leer sale con su motivo (en `--json`, como `{ source, error: { tenant, corpus, status, code, reason, message } }`) y el comando termina con código 1. |
+| `tarvik status [--json]` | Salud de cada fuente de la carpeta: propuestas en la cola, provisionales por vencer, contradicciones, enlaces rotos y fichas viejas. Solo una sesión rechazada corta todas las fuentes. Una fuente que no se pudo leer sale con su motivo (en `--json`, como `{ source, error: { tenant, corpus, status, code, reason, message } }`) y el comando termina con código 1. |
 | `tarvik statusline` | Una línea para la barra de estado de Claude Code, leída solo de archivos locales: `tvk ● copia 2 h · cola 3 · prov 1`. |
 
 Para usar la barra de estado, agrega esto en `~/.claude/settings.json`:

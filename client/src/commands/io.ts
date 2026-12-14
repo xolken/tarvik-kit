@@ -31,45 +31,22 @@ export function loginHint(env: Env, reason: TokenError = 'not_logged_in'): strin
 export type Rejection = { status: number; code: string | null; detail: string | null; reason: string | null; tenant: string | null; tenants: string[] };
 
 /**
- * Servers before contract 1.4.0 send no `reason`: the kit falls back to their English `detail`, frozen here as they were. Only for
- * those servers; once every environment sends `reason` (prod did not when 1.9.4 shipped), this goes.
+ * The refusal in a body already read: problem+json on /v1 (`code`), `{ error, detail, reason }` on /mcp. Only `reason` decides
+ * (RES-078): without one, it is a generic refusal and the English `detail` is only shown, never read.
  */
-const LEGACY_DETAILS: [string, RejectionReason][] = [
-  ['Tarvik-Tenant header required', 'tenant_required'],
-  ['Missing or invalid API key', 'invalid_credentials'],
-  // The kit always sends a token: on the old /v1/me/projects this detail also meant an invalid or expired one.
-  ['A Tarvik login is required', 'invalid_credentials'],
-  ['Not a member of any tenant', 'no_tenant'],
-];
-
-function legacyReason(status: number, code: string | null, detail: string | null, named: string | null): { reason: RejectionReason; tenant: string | null } | null {
-  if (status !== 401 || code !== 'unauthenticated' || detail === null) return null;
-  if (detail.startsWith('Sessions closed by the organization')) return { reason: 'sessions_closed', tenant: /\(tenant ([^)\s]+)\)/.exec(detail)?.[1] ?? null };
-  // The old server said this both to a non-member of the tenant named and to a person in no tenant at all (who named none).
-  if (detail === 'Not a member of that tenant') return { reason: named === null ? 'no_tenant' : 'not_a_member', tenant: null };
-  const known = LEGACY_DETAILS.find(([text]) => text === detail);
-  return known === undefined ? null : { reason: known[1], tenant: null };
-}
-
-/** The refusal in a body already read: problem+json on /v1 (`code`), `{ error, detail, reason }` on /mcp. `named`: the tenant the call sent. */
-export function parseRejection(status: number, body: unknown, named: string | null): Rejection {
+export function parseRejection(status: number, body: unknown): Rejection {
   const field = (name: string): unknown => (typeof body === 'object' && body !== null ? Reflect.get(body, name) : undefined);
   const text = (value: unknown): string | null => (typeof value === 'string' && value.length > 0 ? value : null);
-  const code = text(field('code')) ?? text(field('error'));
-  const detail = text(field('detail'));
   const tenants = field('tenants');
-  const rejection: Rejection = {
-    status, code, detail, reason: text(field('reason')), tenant: text(field('tenant')),
+  return {
+    status, code: text(field('code')) ?? text(field('error')), detail: text(field('detail')), reason: text(field('reason')), tenant: text(field('tenant')),
     tenants: Array.isArray(tenants) ? tenants.filter((t): t is string => typeof t === 'string') : [],
   };
-  if (rejection.reason !== null) return rejection; // RES-078: `reason` decides, never the detail text
-  const legacy = legacyReason(status, code, detail, named);
-  return legacy === null ? rejection : { ...rejection, reason: legacy.reason, tenant: rejection.tenant ?? legacy.tenant };
 }
 
-export async function readRejection(res: Response, named: string | null): Promise<Rejection> {
+export async function readRejection(res: Response): Promise<Rejection> {
   const body: unknown = await res.json().catch(() => null); // not JSON: only the status is known
-  return parseRejection(res.status, body, named);
+  return parseRejection(res.status, body);
 }
 
 const isKnownReason = (reason: string | null): reason is RejectionReason => reason !== null && Object.hasOwn(REASON_TEXT, reason);
@@ -104,12 +81,8 @@ export function describeRejection(env: Env, rejection: Rejection, named: string 
 
 /** `tenant`: the one the call named, for the organization the message names when the server names none. */
 export async function refusalMessage(env: Env, tenant: string | null, res: Response, failed: string): Promise<string> {
-  return describeRejection(env, await readRejection(res, tenant), tenant, failed);
+  return describeRejection(env, await readRejection(res), tenant, failed);
 }
 
-/**
- * The credentials themselves were refused: every call of the command fails alike and only `tarvik login` fixes it. A 401 with no
- * reason at all (an old server, a detail the kit does not know) counts too; a newer reason the kit does not know does not.
- */
-export const isSessionRefusal = (r: Rejection): boolean =>
-  r.reason === 'invalid_credentials' || r.reason === 'login_required' || (r.status === 401 && r.reason === null);
+/** The credentials themselves were refused: every call of the command fails alike and only `tarvik login` fixes it. */
+export const isSessionRefusal = (r: Rejection): boolean => r.reason === 'invalid_credentials' || r.reason === 'login_required';

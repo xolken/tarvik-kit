@@ -227,85 +227,88 @@ describe('session hints (V2 2.1)', () => {
   });
 });
 
-describe('a server without `reason` (before contract 1.4.0): the detail still explains the refusal', () => {
+describe('a refusal without `reason`: generic, with the status and the detail, never read as English text (RES-078)', () => {
   const args = { env: 'prod' as const, positional: [], flags: {}, switches: [] };
   const problem = (status: number, code: string, detail: string, extra: Record<string, unknown> = {}) =>
     Response.json({ type: `https://tarvik.co/errors/${code}`, title: 'x', status, code, detail, ...extra }, { status, headers: { 'content-type': 'application/problem+json' } });
-  const closed = () => problem(401, 'unauthenticated', 'Sessions closed by the organization; authorize again');
 
-  it('export says the organization closed the sessions, naming the tenant', async () => {
-    const { home, io, lines } = await setup(closed);
-    expect(await exportCommand(io, { ...args, flags: { tenant: 'ana', out: join(home, 'x.zip') } })).toBe(1);
-    expect(lines).toEqual(['Tu organización ana cerró tus sesiones: corre `tarvik login` para volver a autorizar.']);
-  });
+  it('commands print «<acción>: <status> · <detail>» even for a detail the kit used to recognise', async () => {
+    const closed = await setup(() => problem(401, 'unauthenticated', 'Sessions closed by the organization; authorize again'));
+    expect(await exportCommand(closed.io, { ...args, flags: { tenant: 'ana', out: join(closed.home, 'x.zip') } })).toBe(1);
+    expect(closed.lines).toEqual(['No se exportó: 401 · Sessions closed by the organization; authorize again']);
 
-  it('source add says it too, with the environment flag', async () => {
-    const { home, io, lines } = await setup(closed);
-    await saveCredentials(home, 'qa', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
-    await writeFile(join(home, 'f.txt'), 'x');
-    expect(await sourceCommand(io, { ...args, env: 'qa', positional: [join(home, 'f.txt')], flags: { tenant: 'ana' } })).toBe(1);
-    expect(lines).toEqual(['Tu organización ana cerró tus sesiones: corre `tarvik login --env qa` para volver a autorizar.']);
-  });
+    const several = await setup(() => problem(401, 'unauthenticated', 'Tarvik-Tenant header required', { tenants: ['ana', 'xolken'] }));
+    await writeFile(join(several.home, 'f.txt'), 'x');
+    expect(await sourceCommand(several.io, { ...args, positional: [join(several.home, 'f.txt')], flags: {} })).toBe(1);
+    expect(several.lines).toEqual(['No se subió la fuente: 401 · Tarvik-Tenant header required']);
 
-  it('without a tenant it still says why', async () => {
-    const { home, io, lines } = await setup(closed);
-    expect(await exportCommand(io, { ...args, flags: { out: join(home, 'x.zip') } })).toBe(1);
-    expect(lines).toEqual(['Tu organización cerró tus sesiones: corre `tarvik login` para volver a autorizar.']);
-  });
+    const batch = await setup(() => problem(401, 'unauthenticated', 'Missing or invalid API key'));
+    expect(await importCommand(batch.io, { ...args, positional: [FIXTURE], flags: { tenant: 'xolken', map: await mapFile(batch.home), authority: 'Ana' } })).toBe(1);
+    expect(batch.lines).toEqual(['La importación falló en el lote 1: 401 · Missing or invalid API key']);
 
-  it('import stops on the first batch with the reason', async () => {
-    const { home, io, lines } = await setup(closed);
-    expect(await importCommand(io, { ...args, positional: [FIXTURE], flags: { tenant: 'xolken', map: await mapFile(home), authority: 'Ana' } })).toBe(1);
-    expect(lines).toEqual(['Tu organización xolken cerró tus sesiones: corre `tarvik login` para volver a autorizar.']);
-  });
-
-  it('status says it instead of skipping the source silently', async () => {
-    const { home, io, lines } = await setup(closed);
-    await mkdir(join(home, '.config', 'tarvik'), { recursive: true });
-    await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify({ env: 'prod', default: [{ tenant: 'xolken', corpus: 'portal' }], paths: [] }));
-    expect(await statusCommand(io, args)).toBe(1);
-    expect(lines).toEqual(['Tu organización xolken cerró tus sesiones: corre `tarvik login` para volver a autorizar.']);
-  });
-
-  it('status reports a source it could not read and exits 1', async () => {
-    const { home, io, lines } = await setup(() => problem(404, 'corpus_not_found', 'No corpus portal'));
-    await mkdir(join(home, '.config', 'tarvik'), { recursive: true });
-    await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify({ env: 'prod', default: [{ tenant: 'xolken', corpus: 'portal' }], paths: [] }));
-    expect(await statusCommand(io, args)).toBe(1);
-    expect(lines).toEqual(['No se leyó la salud de xolken/portal: 404 · No corpus portal']);
-  });
-
-  it('an access token the server refuses reads as an expired authorization', async () => {
-    const { home, io, lines } = await setup(() => problem(401, 'unauthenticated', 'Missing or invalid API key'));
-    expect(await exportCommand(io, { ...args, flags: { tenant: 'ana', out: join(home, 'x.zip') } })).toBe(1);
-    expect(lines).toEqual(['La autorización de Tarvik venció: corre `tarvik login` para volver a autorizar.']);
-  });
-
-  it('a person in several organizations is told to name one', async () => {
-    const { home, io, lines } = await setup(() => problem(401, 'unauthenticated', 'Tarvik-Tenant header required', { tenants: ['ana', 'xolken'] }));
-    expect(await exportCommand(io, { ...args, flags: { out: join(home, 'x.zip') } })).toBe(1);
-    expect(lines).toEqual(['Perteneces a varias organizaciones: indica cuál con --tenant (ana, xolken).']);
-  });
-
-  it('other refusals keep the status and add the server detail', async () => {
     const forbidden = await setup(() => problem(403, 'insufficient_scope', 'The key cannot export'));
     expect(await exportCommand(forbidden.io, { ...args, flags: { tenant: 'ana', out: join(forbidden.home, 'x.zip') } })).toBe(1);
     expect(forbidden.lines).toEqual(['No se exportó: 403 · The key cannot export']);
-
-    const notMember = await setup(() => problem(401, 'unauthenticated', 'Not a member of that tenant'));
-    await writeFile(join(notMember.home, 'f.txt'), 'x');
-    expect(await sourceCommand(notMember.io, { ...args, positional: [join(notMember.home, 'f.txt')], flags: { tenant: 'otra' } })).toBe(1);
-    expect(notMember.lines).toEqual(['No eres miembro de la organización otra: revisa el tenant o pide una invitación a esa organización.']);
 
     const bare = await setup(() => new Response('upstream', { status: 502 }));
     expect(await exportCommand(bare.io, { ...args, flags: { tenant: 'ana', out: join(bare.home, 'x.zip') } })).toBe(1);
     expect(bare.lines).toEqual(['No se exportó: 502']);
   });
 
-  it('project sync says the authorization expired when the account answers 401', async () => {
-    const { io, lines } = await setup(() => problem(401, 'unauthenticated', 'A Tarvik login is required'));
+  it('status reports a source it could not read and exits 1, a 401 included, and goes on with the others', async () => {
+    const { home, io, lines } = await setup((c) => (c.tenant === 'xolken' ? problem(401, 'unauthenticated', 'Missing or invalid API key') : problem(404, 'corpus_not_found', 'No corpus personal')));
+    await mkdir(join(home, '.config', 'tarvik'), { recursive: true });
+    await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify({ env: 'prod', default: [{ tenant: 'xolken', corpus: 'portal' }, { tenant: 'ana', corpus: 'personal' }], paths: [] }));
+    expect(await statusCommand(io, args)).toBe(1);
+    expect([...lines].sort()).toEqual(['No se leyó la salud de ana/personal: 404 · No corpus personal', 'No se leyó la salud de xolken/portal: 401 · Missing or invalid API key']);
+  });
+
+  it('project sync says what the account answered instead of «revisa la conexión»', async () => {
+    const refused = await setup(() => problem(401, 'unauthenticated', 'A Tarvik login is required'));
+    expect(await projectCommand(refused.io, 'sync', args)).toBe(1);
+    expect(refused.lines).toEqual(['No se pudo leer el mapa de tu cuenta: 401 · A Tarvik login is required']);
+
+    const down = await setup(() => problem(500, 'internal', 'boom'));
+    expect(await projectCommand(down.io, 'sync', args)).toBe(1);
+    expect(down.lines).toEqual(['No se pudo leer el mapa de tu cuenta: 500 · boom']);
+  });
+});
+
+describe('tarvik project and the account on a refusal (RES-078)', () => {
+  const args = { env: 'prod' as const, positional: [], flags: {}, switches: [] };
+  const noTenant = () => Response.json({ status: 403, code: 'forbidden', detail: 'x', reason: 'no_tenant' }, { status: 403 });
+
+  it('sync shows the reason of a 403 no_tenant', async () => {
+    const { io, lines } = await setup(noTenant);
+    expect(await projectCommand(io, 'sync', args)).toBe(1);
+    expect(lines).toEqual(['Tu cuenta no pertenece a ninguna organización de Tarvik: pide una invitación o entra a https://app.tarvik.co.']);
+  });
+
+  it('sync asks to log in when the account refuses the credentials by reason', async () => {
+    const { io, lines } = await setup(() => Response.json({ status: 401, code: 'unauthenticated', detail: 'x', reason: 'invalid_credentials' }, { status: 401 }));
     expect(await projectCommand(io, 'sync', args)).toBe(1);
     expect(lines).toEqual(['La autorización de Tarvik venció: corre `tarvik login` para volver a autorizar.']);
+  });
+
+  it('sync says why the upload was refused when the account had no map', async () => {
+    const { home, io, lines } = await setup((c) => (c.method === 'GET' ? new Response('{}', { status: 404 }) : noTenant()));
+    await mkdir(join(home, '.config', 'tarvik'), { recursive: true });
+    await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify({ env: 'prod', default: [], paths: [] }));
+    expect(await projectCommand(io, 'sync', args)).toBe(1);
+    expect(lines).toEqual(['Mapa guardado en este equipo, pero no en tu cuenta. Tu cuenta no pertenece a ninguna organización de Tarvik: pide una invitación o entra a https://app.tarvik.co.']);
+  });
+
+  it('project add keeps the local change and says why the account refused it, not «se sube con el próximo cambio»', async () => {
+    const { home, io, lines } = await setup(noTenant);
+    await projectCommand(io, 'add', { ...args, flags: { tenant: 'xolken', corpus: 'portal' } });
+    expect((await readProjectMap(home))?.paths).toHaveLength(1);
+    expect(lines).toEqual(['Mapa guardado en este equipo, pero no en tu cuenta. Tu cuenta no pertenece a ninguna organización de Tarvik: pide una invitación o entra a https://app.tarvik.co.']);
+  });
+
+  it('project add says the generic refusal when the account answers an error without reason', async () => {
+    const { io, lines } = await setup(() => Response.json({ status: 500, code: 'internal', detail: 'boom' }, { status: 500 }));
+    await projectCommand(io, 'add', { ...args, flags: { tenant: 'xolken', corpus: 'portal' } });
+    expect(lines).toEqual(['Mapa guardado en este equipo, pero no en tu cuenta. Tarvik respondió: 500 · boom']);
   });
 });
 
@@ -451,6 +454,11 @@ describe('tarvik doctor and statusline', () => {
     await saveCredentials(offline.home, 'prod', { accessToken: 'tok', refreshToken: 'r-off', expiresAt: '2026-12-03T14:00:00.000Z', savedAt: NOW.toISOString() });
     expect(await doctorCommand(offline.io, { env: 'prod', positional: [], flags: {}, switches: [] })).toBe(1);
     expect(offline.lines).toContain('✗ sesión de prod (sin red: no se pudo renovar)');
+
+    const busy = await setup((c) => (c.url.endsWith('/oauth2/token') ? Response.json({ error: 'temporarily_unavailable' }, { status: 503 }) : new Response(null, { status: 401 })));
+    await saveCredentials(busy.home, 'prod', { accessToken: 'tok', refreshToken: 'r-busy', expiresAt: '2026-12-03T14:00:00.000Z', savedAt: NOW.toISOString() });
+    expect(await doctorCommand(busy.io, { env: 'prod', positional: [], flags: {}, switches: [] })).toBe(1);
+    expect(busy.lines).toContain('✗ sesión de prod (Tarvik respondió con un error al renovar: intenta de nuevo en un momento)');
 
     const fresh = await mkdtemp(join(tmpdir(), 'tarvik-empty-'));
     const none = await setup();

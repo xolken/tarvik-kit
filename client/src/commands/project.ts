@@ -26,10 +26,12 @@ async function sync(io: CommandIo, env: CommandArgs['env']): Promise<number> {
   const pulled = await pullProjectMap(io, env);
   if (pulled === 'pulled') { io.print('Mapa de proyectos traído de tu cuenta.'); return 0; }
   if (pulled === 'no_session' || pulled === 'session_expired') { io.print(loginHint(env, pulled === 'no_session' ? 'not_logged_in' : pulled)); return 1; }
-  if (pulled === 'offline') { io.print('No se pudo leer el mapa de tu cuenta: revisa la conexión.'); return 1; }
+  if (pulled === 'offline') { io.print('No se pudo leer el mapa de tu cuenta: revisa la conexión.'); return 1; } // no answer at all
+  if (typeof pulled === 'object') { io.print(pulled.refused); return 1; }
   const local = await readProjectMap(io.homeDir);
   if (local === null) { io.print('No hay mapa de proyectos ni en tu cuenta ni en este equipo.'); return 0; }
   const pushed = await pushProjectMap(io, env, local);
+  if (pushed === 'no_session' || pushed === 'session_expired') { io.print(loginHint(env, pushed === 'no_session' ? 'not_logged_in' : pushed)); return 1; }
   io.print(pushed === 'saved' ? 'Mapa de este equipo subido a tu cuenta.' : (pushNotice(pushed) ?? 'No se pudo subir el mapa.'));
   return pushed === 'saved' ? 0 : 1;
 }
