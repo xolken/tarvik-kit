@@ -123,7 +123,7 @@ async function main(): Promise<number> {
       lines: createInterface({ input: process.stdin, crlfDelay: Infinity }),
       write: (line) => { process.stdout.write(`${line}\n`); },
       fetch: (url, init) => fetch(url, init),
-      token: async () => { const t = await freshAccessToken(args.env, io); return t.ok ? t.token : null; },
+      token: async () => { const t = await freshAccessToken(args.env, io).catch(() => ({ ok: false as const, error: 'unavailable' as const })); return t.ok ? t.token : { error: t.error }; },
     }, `${BASE_URLS[args.env].api}/mcp`, args.env, args.tenant);
     return 0;
   }

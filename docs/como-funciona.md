@@ -51,6 +51,6 @@ El hook `Stop` lee el transcript de la sesión **solo en tu máquina**, para con
 ## Autenticación
 
 - `tarvik login` usa el flujo de dispositivo de OAuth 2.0 (RFC 8628) contra `app.tarvik.co`, con la API como recurso.
-- El token de acceso dura 15 minutos y el cliente lo renueva solo. El de refresco rota en cada uso y dura 30 días.
+- El token de acceso dura 15 minutos y el cliente lo renueva solo. El de refresco rota en cada uso; la autorización caduca tras 30 días sin uso o 90 desde que la diste (o si tu organización cierra tus sesiones), y entonces el cliente dice «La autorización de Tarvik venció» y `tarvik login` la renueva.
 - `tarvik logout` revoca el token de refresco en el servidor y borra las credenciales locales.
 - Cada dispositivo y cada agente conectados aparecen en **app.tarvik.co → Tu cuenta → Agentes y dispositivos**, y se pueden revocar desde ahí.

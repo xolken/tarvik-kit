@@ -10,7 +10,7 @@ export async function sourceCommand(io: CommandIo, args: CommandArgs): Promise<n
   const form = new FormData();
   form.set('file', new File([await readFile(file)], basename(file)));
   const res = await apiFetch(io, args.env, tenant, '/v1/sources', { method: 'POST', body: form });
-  if (res === null) { io.print(loginHint(args.env)); return 1; }
+  if (typeof res === 'string') { io.print(loginHint(args.env, res)); return 1; }
   if (!res.ok) { io.print(`No se subió la fuente: ${res.status}`); return 1; }
   io.print(((await res.json()) as { source_id: string }).source_id); // shape of POST /v1/sources
   return 0;

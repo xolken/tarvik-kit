@@ -36,10 +36,19 @@ describe('tarvik mcp (RES-055)', () => {
   });
 
   it('answers a request with a login hint when there is no session, without calling the server', async () => {
-    const t = io({ lines: linesOf(init), token: async () => null });
+    const t = io({ lines: linesOf(init), token: async () => ({ error: 'not_logged_in' }) });
     await runMcpBridge(t.value, 'https://api.tarvik.co/mcp', 'qa');
     expect(JSON.parse(t.written[0] ?? '{}')).toMatchObject({ id: 1, error: { code: -32001, message: expect.stringContaining('tarvik login --env qa') } });
     expect(t.calls).toHaveLength(0);
+  });
+
+  it('says the authorization expired when the credentials exist but the refresh was refused, and on a 401', async () => {
+    const expired = io({ lines: linesOf(init), token: async () => ({ error: 'session_expired' }) });
+    await runMcpBridge(expired.value, 'https://api.tarvik.co/mcp', 'prod');
+    expect(JSON.parse(expired.written[0] ?? '{}')).toMatchObject({ id: 1, error: { code: -32001, message: 'La autorización de Tarvik venció: corre `tarvik login` para volver a autorizar.' } });
+    const rejected = io({ lines: linesOf(init), responses: [new Response('{}', { status: 401 })] });
+    await runMcpBridge(rejected.value, 'u', 'qa');
+    expect(JSON.parse(rejected.written[0] ?? '{}')).toMatchObject({ id: 1, error: { code: -32001, message: expect.stringContaining('venció: corre `tarvik login --env qa`') } });
   });
 
   it('turns a 401 and a network failure into JSON-RPC errors for the same id', async () => {

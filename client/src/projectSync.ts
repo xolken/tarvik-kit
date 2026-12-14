@@ -10,8 +10,8 @@ import { projectMapPath, readProjectMap, type ProjectMap } from './projects.js';
  * sync saw goes in If-Match, and a 409 means another computer saved first (`tarvik project sync` brings that one).
  */
 export type SyncIo = { homeDir: string; now: () => Date; fetch: (url: string, init?: RequestInit) => Promise<Response> };
-export type PushResult = 'saved' | 'conflict' | 'offline' | 'no_session';
-export type PullResult = 'pulled' | 'none' | 'offline' | 'no_session';
+export type PushResult = 'saved' | 'conflict' | 'offline' | 'no_session' | 'session_expired';
+export type PullResult = 'pulled' | 'none' | 'offline' | 'no_session' | 'session_expired';
 
 const statePath = (home: string, env: Env): string => join(configDir(home), `projects.sync.${env}.json`);
 
@@ -44,11 +44,11 @@ export async function shouldPullMissingMap(home: string, env: Env, now: Date): P
   }
 }
 
-/** The person's call, without Tarvik-Tenant: the map is theirs, not a tenant's. null: no session, or no network. */
-async function call(io: SyncIo, env: Env, init: RequestInit): Promise<Response | 'no_session' | 'offline'> {
+/** The person's call, without Tarvik-Tenant: the map is theirs, not a tenant's. A string: no session, an expired one, or no network. */
+async function call(io: SyncIo, env: Env, init: RequestInit): Promise<Response | 'no_session' | 'session_expired' | 'offline'> {
   const token = await freshAccessToken(env, { fetch: io.fetch, now: io.now, load: () => readCredentials(io.homeDir, env), save: (c) => saveCredentials(io.homeDir, env, c) })
-    .catch(() => ({ ok: false as const }));
-  if (!token.ok) return 'no_session';
+    .catch(() => ({ ok: false as const, error: 'not_logged_in' as const }));
+  if (!token.ok) return token.error === 'session_expired' ? 'session_expired' : 'no_session';
   const headers = new Headers(init.headers);
   headers.set('authorization', `Bearer ${token.token}`);
   try {
@@ -94,5 +94,5 @@ export async function pullProjectMap(io: SyncIo, env: Env): Promise<PullResult> 
 export function pushNotice(result: PushResult): string | null {
   if (result === 'conflict') return 'El mapa de tu cuenta cambió desde otro equipo: corre `tarvik project sync` para traerlo (reemplaza el de este equipo) y repite el cambio.';
   if (result === 'offline') return 'Mapa guardado en este equipo; no se pudo subir a tu cuenta. Se sube con el próximo cambio.';
-  return null; // no session: the kit works without an account, as before
+  return null; // no session or an expired one: the kit works without an account, as before
 }

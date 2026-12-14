@@ -8,7 +8,7 @@ Todos los comandos aceptan `--env qa|prod`. Sin esa opción usan `prod`. Desde C
 |---|---|
 | `tarvik login` | Abre sesión con el flujo de dispositivo: imprime un enlace y un código para confirmar en el navegador. |
 | `tarvik logout` | Revoca el token de refresco en Tarvik (si responde) y borra las credenciales locales. |
-| `tarvik doctor` | Revisa la sesión, el mapa de proyectos y que el MCP responda. Sale con código 1 si algo falla. |
+| `tarvik doctor` | Revisa que la sesión funcione (renueva el token como los demás comandos y dice si no hay sesión, si la autorización venció o si no hay red), el mapa de proyectos y que el MCP responda. Sale con código 1 si algo falla. |
 
 ## Proyectos: qué memoria carga cada carpeta
 

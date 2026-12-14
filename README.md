@@ -61,7 +61,7 @@ La guía completa de Tarvik (conceptos, uso del panel y preguntas frecuentes) es
 ## Seguridad y privacidad
 
 - El agente **nunca escribe vigente**: todo lo que captura entra como propuesta, y lo normativo espera la aprobación de una persona con autoridad.
-- Las credenciales viven en `~/.config/tarvik/credentials.<env>.json` con permisos `0600`. El token de acceso dura 15 minutos y el de refresco rota en cada uso.
+- Las credenciales viven en `~/.config/tarvik/credentials.<env>.json` con permisos `0600`. El token de acceso dura 15 minutos y el de refresco rota en cada uso; la autorización caduca tras 30 días sin uso o 90 desde que la diste, y entonces `tarvik login` la renueva.
 - Puedes revocar cada dispositivo o agente en **app.tarvik.co → Tu cuenta → Agentes y dispositivos**.
 - El contenido que llega de fuentes externas se marca como no confiable dentro del paquete.
 

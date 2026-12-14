@@ -42,6 +42,9 @@ const FIXTURE = join(import.meta.dirname, '..', '..', 'test', 'fixtures', 'kb');
 const NOW = new Date('2026-12-03T15:00:00.000Z');
 type Call = { url: string; method: string; tenant: string | null; body: unknown };
 
+/** JSON bodies as values; the token endpoint's form bodies stay text. */
+const jsonOrText = (raw: string): unknown => { try { return JSON.parse(raw) as unknown; } catch { return raw; } };
+
 async function setup(respond: (call: Call) => Response = () => Response.json({})) {
   const home = await mkdtemp(join(tmpdir(), 'tarvik-cmd-'));
   await saveCredentials(home, 'prod', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
@@ -51,7 +54,7 @@ async function setup(respond: (call: Call) => Response = () => Response.json({})
     homeDir: home, cwd: join(home, 'Projects', 'portal'), now: () => NOW, print: (l) => { lines.push(l); },
     fetch: async (url, init) => {
       const raw = init?.body;
-      const call = { url: String(url), method: init?.method ?? 'GET', tenant: new Headers(init?.headers).get('tarvik-tenant'), body: typeof raw === 'string' ? JSON.parse(raw) as unknown : raw ?? null };
+      const call = { url: String(url), method: init?.method ?? 'GET', tenant: new Headers(init?.headers).get('tarvik-tenant'), body: typeof raw === 'string' ? jsonOrText(raw) : raw ?? null };
       calls.push(call);
       return respond(call);
     },
@@ -199,12 +202,58 @@ describe('tarvik source add and export', () => {
   });
 });
 
+describe('session hints (V2 2.1)', () => {
+  const args = { env: 'prod' as const, positional: [], flags: {}, switches: [] };
+  it('says the authorization expired when the credentials exist but the refresh is refused', async () => {
+    const { home, io, lines } = await setup((c) => (c.url.endsWith('/oauth2/token') ? Response.json({ error: 'invalid_grant' }, { status: 400 }) : Response.json({})));
+    await saveCredentials(home, 'prod', { accessToken: 'tok', refreshToken: 'r-gone', expiresAt: '2026-12-03T14:00:00.000Z', savedAt: NOW.toISOString() });
+    await writeFile(join(home, 'f.txt'), 'x');
+    expect(await sourceCommand(io, { ...args, positional: [join(home, 'f.txt')], flags: { tenant: 'ana' } })).toBe(1);
+    expect(lines).toEqual(['La autorización de Tarvik venció: corre `tarvik login` para volver a autorizar.']);
+  });
+
+  it('keeps «no hay sesión» when there are no credentials', async () => {
+    const { io, lines } = await setup();
+    const fresh = await mkdtemp(join(tmpdir(), 'tarvik-empty-'));
+    expect(await exportCommand({ ...io, homeDir: fresh }, { ...args, flags: { tenant: 'ana', out: join(fresh, 'x.zip') } })).toBe(1);
+    expect(lines).toEqual(['No hay sesión de Tarvik: corre `tarvik login`.']);
+  });
+
+  it('tarvik project sync says the authorization expired', async () => {
+    const { home, io, lines } = await setup((c) => (c.url.endsWith('/oauth2/token') ? Response.json({ error: 'invalid_grant' }, { status: 400 }) : Response.json({})));
+    await saveCredentials(home, 'qa', { accessToken: 'tok', refreshToken: 'r-sync', expiresAt: '2026-12-03T14:00:00.000Z', savedAt: NOW.toISOString() });
+    expect(await projectCommand(io, 'sync', { ...args, env: 'qa' })).toBe(1);
+    expect(lines).toEqual(['La autorización de Tarvik venció: corre `tarvik login --env qa` para volver a autorizar.']);
+  });
+});
+
 describe('tarvik doctor and statusline', () => {
   it('fails without a session for the environment', async () => {
     const { io, lines } = await setup();
     const fresh = await mkdtemp(join(tmpdir(), 'tarvik-empty-'));
     expect(await doctorCommand({ ...io, homeDir: fresh }, { env: 'qa', positional: [], flags: {}, switches: [] })).toBe(1);
     expect(lines.join('\n')).toContain('✗ sesión de qa');
+  });
+
+  it('checks that the session works, not only that the file exists (V2 2.1)', async () => {
+    const working = await setup();
+    expect(await doctorCommand(working.io, { env: 'prod', positional: [], flags: {}, switches: [] })).toBe(1); // no project map in a fresh home
+    expect(working.lines).toContain('✓ sesión de prod');
+
+    const expired = await setup((c) => (c.url.endsWith('/oauth2/token') ? Response.json({ error: 'invalid_grant', error_description: 'La autorización venció; vuelve a autorizar' }, { status: 400 }) : new Response(null, { status: 401 })));
+    await saveCredentials(expired.home, 'prod', { accessToken: 'tok', refreshToken: 'r-old', expiresAt: '2026-12-03T14:00:00.000Z', savedAt: NOW.toISOString() });
+    expect(await doctorCommand(expired.io, { env: 'prod', positional: [], flags: {}, switches: [] })).toBe(1);
+    expect(expired.lines).toContain('✗ sesión de prod (autorización vencida: corre `tarvik login`)');
+
+    const offline = await setup((c) => { if (c.url.endsWith('/oauth2/token')) throw new TypeError('fetch failed'); return new Response(null, { status: 401 }); });
+    await saveCredentials(offline.home, 'prod', { accessToken: 'tok', refreshToken: 'r-off', expiresAt: '2026-12-03T14:00:00.000Z', savedAt: NOW.toISOString() });
+    expect(await doctorCommand(offline.io, { env: 'prod', positional: [], flags: {}, switches: [] })).toBe(1);
+    expect(offline.lines).toContain('✗ sesión de prod (sin red: no se pudo renovar)');
+
+    const fresh = await mkdtemp(join(tmpdir(), 'tarvik-empty-'));
+    const none = await setup();
+    await doctorCommand({ ...none.io, homeDir: fresh }, { env: 'qa', positional: [], flags: {}, switches: [] });
+    expect(none.lines).toContain('✗ sesión de qa (sin sesión: corre `tarvik login --env qa`)');
   });
 
   it('prints one line with the age of the newest copy', async () => {

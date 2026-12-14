@@ -11,6 +11,7 @@ const SCOPE = 'openid profile email offline_access';
 const SLOW_DOWN_STEP_MS = 5000;
 const REFRESH_MARGIN_MS = 60_000;
 const TOO_MANY_REQUESTS = 429;
+const SERVER_ERROR = 500;
 const SECOND_MS = 1000;
 
 /** Everything that touches the outside world, injected so the flows run in tests without a network or a home folder. */
@@ -24,7 +25,8 @@ export type ClientIo = {
   forget: () => Promise<void>;
 };
 export type LoginError = 'access_denied' | 'expired_token' | 'server_error';
-export type TokenError = 'not_logged_in' | 'session_expired';
+/** not_logged_in: no credentials. session_expired: the server refused the refresh token (V2 2.1: 30 days idle, 90 since authorizing, or revoked). unavailable: the server did not answer. */
+export type TokenError = 'not_logged_in' | 'session_expired' | 'unavailable';
 type Result<T, E> = { ok: true } & T | { ok: false; error: E };
 
 type DeviceCode = { device_code: string; user_code: string; verification_uri_complete: string; interval?: number };
@@ -75,7 +77,7 @@ export async function login(env: Env, io: ClientIo): Promise<Result<object, Logi
 // One refresh in flight per refresh token: two sources of the same start must not both spend a token that rotates (RES-030).
 const inFlight = new Map<string, Promise<Result<{ token: string }, TokenError>>>();
 
-/** The stored access token, refreshed when it expires within a minute; refresh tokens rotate and live 30 days. */
+/** The stored access token, refreshed when it expires within a minute; refresh tokens rotate; the authorization lasts 30 days idle and 90 in all (V2 2.1). */
 export async function freshAccessToken(env: Env, io: Pick<ClientIo, 'fetch' | 'now' | 'save' | 'load'>): Promise<Result<{ token: string }, TokenError>> {
   const stored = await io.load();
   if (stored === null) return { ok: false, error: 'not_logged_in' };
@@ -98,7 +100,9 @@ async function refreshOnce(env: Env, io: Pick<ClientIo, 'fetch' | 'now' | 'save'
   // Another process (a second Claude Code session) may have rotated it first: its stored result is ours too.
   const latest = await io.load();
   const theirs = latest !== null && latest.refreshToken !== stored.refreshToken && new Date(latest.expiresAt).getTime() - io.now().getTime() > REFRESH_MARGIN_MS;
-  return theirs ? { ok: true, token: latest.accessToken } : { ok: false, error: 'session_expired' };
+  if (theirs) return { ok: true, token: latest.accessToken };
+  // A busy or failing server is not a lost authorization: only an answered refusal (invalid_grant) asks to log in again.
+  return { ok: false, error: res.status >= SERVER_ERROR || res.status === TOO_MANY_REQUESTS ? 'unavailable' : 'session_expired' };
 }
 
 /** `tarvik logout`: revoke the refresh token if the server answers, and forget the credentials anyway. */

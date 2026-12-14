@@ -4,7 +4,9 @@ Empieza siempre con `! tarvik doctor`. Esto es lo que significa cada aviso.
 
 | Aviso o síntoma | Causa | Qué hacer |
 |---|---|---|
-| `✗ sesión de prod` | No hay credenciales, o están dañadas. | `! tarvik login` |
+| `✗ sesión de prod (sin sesión…)` | No hay credenciales, o están dañadas. | `! tarvik login` |
+| `✗ sesión de prod (autorización vencida…)` o «La autorización de Tarvik venció» | La autorización caduca tras 30 días sin uso o 90 desde que la diste, o la revocaron (tú o tu organización). | `! tarvik login` para volver a autorizar. |
+| `✗ sesión de prod (sin red…)` | Hay credenciales, pero Tarvik no respondió al renovar el token. | Revisa la conexión y repite. |
 | `✗ mapa de proyectos` | No existe `~/.config/tarvik/projects.json`, o está mal formado. | `! tarvik project add …`. Si la carpeta ya trae `.claude/tarvik.json`, no lo necesitas. |
 | `✗ MCP alcanzable` | No hay red, o hay un proxy que bloquea `api.tarvik.co`. | Revisa la conexión. El arranque sigue funcionando con la copia local. |
 | «Carpeta sin proyecto en Tarvik» | La carpeta no está en el mapa ni tiene `.claude/tarvik.json`. | `! tarvik project add --tenant <t> --corpus <c>` |
