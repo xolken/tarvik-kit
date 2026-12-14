@@ -1,6 +1,6 @@
 {
   "name": "@tarvik/cli",
-  "version": "1.9.3",
+  "version": "1.9.4",
   "description": "Tarvik on any coding agent: sign in, session context, capture reminder, skills and a stdio bridge to the Tarvik MCP.",
   "license": "MIT",
   "repository": {
@@ -32,7 +32,7 @@
     "prepack": "node ../scripts/prepare-cli.mjs"
   },
   "devDependencies": {
-    "@tarvik/contract": "^1.3.0",
+    "@tarvik/contract": "^1.4.0",
     "@types/node": "^24.19.2",
     "esbuild": "^0.25.12",
     "typescript": "^6.0.3",

@@ -227,7 +227,7 @@ describe('session hints (V2 2.1)', () => {
   });
 });
 
-describe('the server\'s reason on a refused call (V2 2.1)', () => {
+describe('a server without `reason` (before contract 1.4.0): the detail still explains the refusal', () => {
   const args = { env: 'prod' as const, positional: [], flags: {}, switches: [] };
   const problem = (status: number, code: string, detail: string, extra: Record<string, unknown> = {}) =>
     Response.json({ type: `https://tarvik.co/errors/${code}`, title: 'x', status, code, detail, ...extra }, { status, headers: { 'content-type': 'application/problem+json' } });
@@ -295,7 +295,7 @@ describe('the server\'s reason on a refused call (V2 2.1)', () => {
     const notMember = await setup(() => problem(401, 'unauthenticated', 'Not a member of that tenant'));
     await writeFile(join(notMember.home, 'f.txt'), 'x');
     expect(await sourceCommand(notMember.io, { ...args, positional: [join(notMember.home, 'f.txt')], flags: { tenant: 'otra' } })).toBe(1);
-    expect(notMember.lines).toEqual(['No se subió la fuente: 401 · Not a member of that tenant']);
+    expect(notMember.lines).toEqual(['No eres miembro de la organización otra: revisa el tenant o pide una invitación a esa organización.']);
 
     const bare = await setup(() => new Response('upstream', { status: 502 }));
     expect(await exportCommand(bare.io, { ...args, flags: { tenant: 'ana', out: join(bare.home, 'x.zip') } })).toBe(1);
@@ -306,6 +306,126 @@ describe('the server\'s reason on a refused call (V2 2.1)', () => {
     const { io, lines } = await setup(() => problem(401, 'unauthenticated', 'A Tarvik login is required'));
     expect(await projectCommand(io, 'sync', args)).toBe(1);
     expect(lines).toEqual(['La autorización de Tarvik venció: corre `tarvik login` para volver a autorizar.']);
+  });
+});
+
+describe('the server\'s `reason` on a refused call (contract 1.4.0, RES-078)', () => {
+  const args = { env: 'prod' as const, positional: [], flags: {}, switches: [] };
+  /** The detail is deliberately not one the kit knows: only `reason` may decide. */
+  const refused = (status: number, reason: string, extra: Record<string, unknown> = {}) =>
+    () => Response.json({ type: 'https://tarvik.co/errors/unauthenticated', title: 'x', status, code: status === 401 ? 'unauthenticated' : 'insufficient_scope', detail: 'Reworded by the server', reason, ...extra }, { status, headers: { 'content-type': 'application/problem+json' } });
+  const exportWith = async (respond: () => Response, tenant: string | null = 'ana', env: 'prod' | 'qa' = 'prod') => {
+    const t = await setup(respond);
+    if (env === 'qa') await saveCredentials(t.home, 'qa', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
+    const code = await exportCommand(t.io, { ...args, env, flags: { ...(tenant === null ? {} : { tenant }), out: join(t.home, 'x.zip') } });
+    return { code, lines: t.lines };
+  };
+
+  it('every reason of the contract has a Spanish message', async () => {
+    const { REJECTION_REASONS } = await import('@tarvik/contract');
+    for (const reason of REJECTION_REASONS) {
+      const { code, lines } = await exportWith(refused(401, reason, { tenant: 'ana', tenants: ['ana', 'xolken'] }));
+      expect(code).toBe(1);
+      expect(lines[0]).not.toContain('Reworded');
+      expect(lines[0]).not.toMatch(/^No se exportó/);
+    }
+  });
+
+  it('sessions_closed names the organization the server gives', async () => {
+    expect((await exportWith(refused(401, 'sessions_closed', { tenant: 'xolken' }), null)).lines)
+      .toEqual(['Tu organización xolken cerró tus sesiones: corre `tarvik login` para volver a autorizar.']);
+  });
+
+  it('not_a_member names the organization and, when the server lists them, the person\'s own', async () => {
+    expect((await exportWith(refused(401, 'not_a_member'), 'otra')).lines)
+      .toEqual(['No eres miembro de la organización otra: revisa el tenant o pide una invitación a esa organización.']);
+    expect((await exportWith(refused(401, 'not_a_member', { tenants: ['ana', 'xolken'] }), 'otra')).lines)
+      .toEqual(['No eres miembro de la organización otra: revisa el tenant o pide una invitación a esa organización. Tus organizaciones: ana, xolken.']);
+  });
+
+  it('no_tenant says the account belongs to no organization, with the app of the environment', async () => {
+    expect((await exportWith(refused(401, 'no_tenant'), null)).lines)
+      .toEqual(['Tu cuenta no pertenece a ninguna organización de Tarvik: pide una invitación o entra a https://app.tarvik.co.']);
+    expect((await exportWith(refused(401, 'no_tenant'), null, 'qa')).lines)
+      .toEqual(['Tu cuenta no pertenece a ninguna organización de Tarvik: pide una invitación o entra a https://qa.app.tarvik.co.']);
+  });
+
+  it('tenant_required lists the organizations to name', async () => {
+    expect((await exportWith(refused(401, 'tenant_required', { tenants: ['ana', 'xolken'] }), null)).lines)
+      .toEqual(['Perteneces a varias organizaciones: indica cuál con --tenant (ana, xolken).']);
+  });
+
+  it('invalid_credentials and login_required ask to log in', async () => {
+    expect((await exportWith(refused(401, 'invalid_credentials'))).lines).toEqual(['La autorización de Tarvik venció: corre `tarvik login` para volver a autorizar.']);
+    expect((await exportWith(refused(401, 'login_required'))).lines).toEqual(['No hay sesión de Tarvik: corre `tarvik login`.']);
+  });
+
+  it('api_key_not_allowed says the action is for people', async () => {
+    expect((await exportWith(refused(403, 'api_key_not_allowed'))).lines)
+      .toEqual(['Esta acción es solo para personas y Tarvik recibió una llave de API: corre `tarvik login` para usar tu sesión.']);
+  });
+
+  it('`reason` wins over a detail the kit would read otherwise', async () => {
+    const respond = () => Response.json({ status: 401, code: 'unauthenticated', detail: 'Missing or invalid API key', reason: 'sessions_closed', tenant: 'xolken' }, { status: 401 });
+    expect((await exportWith(respond)).lines).toEqual(['Tu organización xolken cerró tus sesiones: corre `tarvik login` para volver a autorizar.']);
+  });
+
+  it('a reason the kit does not know yet is a generic refusal, never a crash', async () => {
+    expect((await exportWith(refused(401, 'mfa_required'))).lines).toEqual(['No se exportó: 401 · Reworded by the server']);
+  });
+});
+
+describe('tarvik status --json reports what it could not read (RES-078)', () => {
+  const json = { env: 'prod' as const, positional: [], flags: {}, switches: ['json'] };
+  const health = { proposals_awaiting: 2, provisionals_expiring: 0, provisionals_expired: 0, open_contradictions: 0, unresolved_links: [], duplicate_titles: [], stale_cards: [], tenant_spend_usd: 0 };
+  const twoSources = async (home: string) => {
+    await mkdir(join(home, '.config', 'tarvik'), { recursive: true });
+    await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify({ env: 'prod', default: [{ tenant: 'xolken', corpus: 'portal' }, { tenant: 'ana', corpus: 'personal' }], paths: [] }));
+  };
+
+  it('keeps the readable sources as before and adds, in source order, one entry with `error` per failed source', async () => {
+    const { home, io, lines } = await setup((c) => (c.tenant === 'xolken'
+      ? Response.json({ status: 401, code: 'unauthenticated', detail: 'x', reason: 'sessions_closed', tenant: 'xolken' }, { status: 401 })
+      : Response.json(health)));
+    await twoSources(home);
+    expect(await statusCommand(io, json)).toBe(1);
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0] ?? '')).toEqual([
+      { source: 'ana/personal', health },
+      { source: 'xolken/portal', error: { tenant: 'xolken', corpus: 'portal', status: 401, code: 'unauthenticated', reason: 'sessions_closed', message: 'Tu organización xolken cerró tus sesiones: corre `tarvik login` para volver a autorizar.' } },
+    ]);
+    expect(JSON.parse(await readFile(join(home, '.config', 'tarvik', 'cache', 'prod', 'health.json'), 'utf8'))).toMatchObject({ proposals_awaiting: 2 });
+  });
+
+  it('reports a failure without a reason too, with the status and the server detail', async () => {
+    const { home, io, lines } = await setup((c) => (c.tenant === 'xolken' ? Response.json({ status: 404, code: 'corpus_not_found', detail: 'No corpus portal' }, { status: 404 }) : Response.json(health)));
+    await twoSources(home);
+    expect(await statusCommand(io, json)).toBe(1);
+    expect(JSON.parse(lines[0] ?? '')).toContainEqual({ source: 'xolken/portal', error: { tenant: 'xolken', corpus: 'portal', status: 404, code: 'corpus_not_found', reason: null, message: 'No se leyó la salud de xolken/portal: 404 · No corpus portal' } });
+  });
+
+  it('without --json, one organization that closed the sessions does not hide the others', async () => {
+    const { home, io, lines } = await setup((c) => (c.tenant === 'xolken'
+      ? Response.json({ status: 401, code: 'unauthenticated', detail: 'x', reason: 'not_a_member' }, { status: 401 })
+      : Response.json(health)));
+    await twoSources(home);
+    expect(await statusCommand(io, { ...json, switches: [] })).toBe(1);
+    expect(lines[0]).toBe('No eres miembro de la organización xolken: revisa el tenant o pide una invitación a esa organización.');
+    expect(lines[1]).toContain('ana/personal: 2 en la cola');
+  });
+
+  it('a refused login is still one plain line for every source, not JSON (a session failure)', async () => {
+    const { home, io, lines } = await setup(() => Response.json({ status: 401, code: 'unauthenticated', detail: 'x', reason: 'invalid_credentials' }, { status: 401 }));
+    await twoSources(home);
+    expect(await statusCommand(io, json)).toBe(1);
+    expect(lines).toEqual(['La autorización de Tarvik venció: corre `tarvik login` para volver a autorizar.']);
+  });
+
+  it('with every source readable the output is exactly the array of before', async () => {
+    const { home, io, lines } = await setup(() => Response.json(health));
+    await twoSources(home);
+    expect(await statusCommand(io, json)).toBe(0);
+    expect(JSON.parse(lines[0] ?? '')).toEqual([{ source: 'ana/personal', health }, { source: 'xolken/portal', health }]);
   });
 });
 

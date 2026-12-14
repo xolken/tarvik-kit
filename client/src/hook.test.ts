@@ -278,4 +278,31 @@ describe('session start hook when the tenant is missing (final review #2)', () =
     expect(context).toContain('nombra el tenant en .claude/tarvik.json o en el mapa: xolken, ana');
     expect(context).not.toContain('tarvik login');
   });
+
+  it('reads tenant_required from `reason`, with the tenants the server lists (RES-078)', async () => {
+    const { home, cwd } = await repo({ corpus: 'tarvik', env: 'qa' });
+    await saveCredentials(home, 'qa', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
+    const fetch = async () => Response.json({ code: 'unauthenticated', detail: 'Reworded', reason: 'tenant_required', tenants: ['xolken', 'ana'] }, { status: 401 });
+    expect(contextOf((await runSessionStartHook(io({ cwd, homeDir: home, fetch }))).stdout)).toContain('nombra el tenant en .claude/tarvik.json o en el mapa: xolken, ana');
+  });
+});
+
+describe('session start hook on a refusal that a new login does not fix (RES-078)', () => {
+  it('says the organization closed the sessions instead of «sesión vencida», still using the copy', async () => {
+    const { home, cwd } = await repo({ corpus: 'tarvik', tenant: 'xolken', env: 'qa' });
+    await saveCredentials(home, 'qa', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
+    await runSessionStartHook(io({ cwd, homeDir: home }));
+    const fetch = async () => Response.json({ code: 'unauthenticated', detail: 'x', reason: 'sessions_closed', tenant: 'xolken' }, { status: 401 });
+    const context = contextOf((await runSessionStartHook(io({ cwd, homeDir: home, fetch }))).stdout);
+    expect(context).toContain('Tu organización xolken cerró tus sesiones: corre `tarvik login --env qa` para volver a autorizar. Uso la copia del');
+    expect(context).not.toContain('Sesión vencida');
+  });
+
+  it('says in one line when the person is not a member and there is no copy', async () => {
+    const { home, cwd } = await repo({ corpus: 'tarvik', tenant: 'otra' });
+    await saveCredentials(home, 'prod', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
+    const fetch = async () => Response.json({ code: 'unauthenticated', detail: 'x', reason: 'not_a_member' }, { status: 401 });
+    expect(contextOf((await runSessionStartHook(io({ cwd, homeDir: home, fetch }))).stdout))
+      .toBe('Tarvik (otra/tarvik): No eres miembro de la organización otra: revisa el tenant o pide una invitación a esa organización.');
+  });
 });
