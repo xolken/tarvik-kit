@@ -7971,6 +7971,15 @@ var REASON_TEXT = {
   sessions_closed: (env, r, named) => {
     const tenant = r.tenant ?? named;
     return `Tu organizaci\xF3n ${tenant === null ? "" : `${tenant} `}cerr\xF3 tus sesiones: corre ${loginCommand(env)} para volver a autorizar.`;
+  },
+  // Contract 1.6.0 (Tarvik V2 2.3): the organization's MFA rule and its shorter cap on agent authorizations.
+  mfa_required: (env, r, named) => {
+    const tenant = r.tenant ?? named;
+    return `Tu organizaci\xF3n ${tenant === null ? "" : `${tenant} `}exige verificaci\xF3n en dos pasos: entra a la app, verifica y corre ${loginCommand(env)} para volver a autorizar.`;
+  },
+  authorization_expired: (env, r, named) => {
+    const tenant = r.tenant ?? named;
+    return `La autorizaci\xF3n de este equipo venci\xF3 en tu organizaci\xF3n ${tenant === null ? "" : `${tenant} `}(su l\xEDmite es m\xE1s corto que el de Tarvik): corre ${loginCommand(env)} para volver a autorizar.`;
   }
 };
 function rejectionText(env, rejection, named) {

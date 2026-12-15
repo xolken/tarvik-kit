@@ -339,6 +339,13 @@ describe('the server\'s `reason` on a refused call (contract 1.4.0, RES-078)', (
       .toEqual(['Tu organización xolken cerró tus sesiones: corre `tarvik login` para volver a autorizar.']);
   });
 
+  it('mfa_required and authorization_expired name the organization and ask to authorize again (contract 1.6.0)', async () => {
+    expect((await exportWith(refused(401, 'mfa_required', { tenant: 'xolken' }), null)).lines)
+      .toEqual(['Tu organización xolken exige verificación en dos pasos: entra a la app, verifica y corre `tarvik login` para volver a autorizar.']);
+    expect((await exportWith(refused(401, 'authorization_expired', { tenant: 'xolken' }), null)).lines)
+      .toEqual(['La autorización de este equipo venció en tu organización xolken (su límite es más corto que el de Tarvik): corre `tarvik login` para volver a autorizar.']);
+  });
+
   it('not_a_member names the organization and, when the server lists them, the person\'s own', async () => {
     expect((await exportWith(refused(401, 'not_a_member'), 'otra')).lines)
       .toEqual(['No eres miembro de la organización otra: revisa el tenant o pide una invitación a esa organización.']);
@@ -374,7 +381,7 @@ describe('the server\'s `reason` on a refused call (contract 1.4.0, RES-078)', (
   });
 
   it('a reason the kit does not know yet is a generic refusal, never a crash', async () => {
-    expect((await exportWith(refused(401, 'mfa_required'))).lines).toEqual(['No se exportó: 401 · Reworded by the server']);
+    expect((await exportWith(refused(401, 'step_up_required'))).lines).toEqual(['No se exportó: 401 · Reworded by the server']);
   });
 });
 

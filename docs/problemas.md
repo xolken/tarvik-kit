@@ -7,6 +7,8 @@ Empieza siempre con `! tarvik doctor`. Esto es lo que significa cada aviso.
 | `✗ sesión de prod (sin sesión…)` | No hay credenciales, o están dañadas. | `! tarvik login` |
 | `✗ sesión de prod (autorización vencida…)` o «La autorización de Tarvik venció» | La autorización caduca tras 30 días sin uso o 90 desde que la diste, o la revocaron (tú o tu organización). | `! tarvik login` para volver a autorizar. |
 | «Tu organización <x> cerró tus sesiones» | Esa organización cerró tus sesiones. Tus otras organizaciones siguen funcionando. | Entra otra vez a la app y `! tarvik login`. |
+| «Tu organización <x> exige verificación en dos pasos» | Esa organización exige la verificación en dos pasos y este equipo se autorizó sin verificar (`mfa_required`). Tus otras organizaciones siguen funcionando. | Entra a la app, verifica (passkey o código) y `! tarvik login`. |
+| «La autorización de este equipo venció en tu organización <x>» | Esa organización fijó una duración más corta para las autorizaciones de agentes y la de este equipo ya pasó (`authorization_expired`). | `! tarvik login` |
 | «No eres miembro de la organización <x>» | El tenant que indicaste (o el del proyecto) no es uno de los tuyos. | Corrige el tenant o pide una invitación. |
 | «Tu cuenta no pertenece a ninguna organización de Tarvik» | Tu cuenta no tiene ninguna organización. | Pide una invitación o entra a la app. |
 | «Perteneces a varias organizaciones» | El comando no dijo cuál. | Repítelo con `--tenant <t>`. |
