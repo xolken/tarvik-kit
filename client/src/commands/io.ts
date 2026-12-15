@@ -67,6 +67,15 @@ const REASON_TEXT: Record<RejectionReason, (env: Env, r: Rejection, named: strin
     const tenant = r.tenant ?? named;
     return `Tu organización ${tenant === null ? '' : `${tenant} `}cerró tus sesiones: corre ${loginCommand(env)} para volver a autorizar.`;
   },
+  // Contract 1.6.0 (Tarvik V2 2.3): the organization's MFA rule and its shorter cap on agent authorizations.
+  mfa_required: (env, r, named) => {
+    const tenant = r.tenant ?? named;
+    return `Tu organización ${tenant === null ? '' : `${tenant} `}exige verificación en dos pasos: entra a la app, actívala o verifica y corre ${loginCommand(env)} para volver a autorizar.`;
+  },
+  authorization_expired: (env, r, named) => {
+    const tenant = r.tenant ?? named;
+    return `La autorización de este equipo venció en tu organización ${tenant === null ? '' : `${tenant} `}(su límite es más corto que el de Tarvik): corre ${loginCommand(env)} para volver a autorizar.`;
+  },
 };
 
 /** The Spanish line for a refusal whose reason the kit knows; null for none or a newer one (a generic refusal). */
