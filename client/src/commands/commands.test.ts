@@ -341,7 +341,7 @@ describe('the server\'s `reason` on a refused call (contract 1.4.0, RES-078)', (
 
   it('mfa_required and authorization_expired name the organization and ask to authorize again (contract 1.6.0)', async () => {
     expect((await exportWith(refused(401, 'mfa_required', { tenant: 'xolken' }), null)).lines)
-      .toEqual(['Tu organización xolken exige verificación en dos pasos: entra a la app, verifica y corre `tarvik login` para volver a autorizar.']);
+      .toEqual(['Tu organización xolken exige verificación en dos pasos: entra a la app, actívala o verifica y corre `tarvik login` para volver a autorizar.']);
     expect((await exportWith(refused(401, 'authorization_expired', { tenant: 'xolken' }), null)).lines)
       .toEqual(['La autorización de este equipo venció en tu organización xolken (su límite es más corto que el de Tarvik): corre `tarvik login` para volver a autorizar.']);
   });

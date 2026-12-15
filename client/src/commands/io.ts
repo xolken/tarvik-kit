@@ -70,7 +70,7 @@ const REASON_TEXT: Record<RejectionReason, (env: Env, r: Rejection, named: strin
   // Contract 1.6.0 (Tarvik V2 2.3): the organization's MFA rule and its shorter cap on agent authorizations.
   mfa_required: (env, r, named) => {
     const tenant = r.tenant ?? named;
-    return `Tu organización ${tenant === null ? '' : `${tenant} `}exige verificación en dos pasos: entra a la app, verifica y corre ${loginCommand(env)} para volver a autorizar.`;
+    return `Tu organización ${tenant === null ? '' : `${tenant} `}exige verificación en dos pasos: entra a la app, actívala o verifica y corre ${loginCommand(env)} para volver a autorizar.`;
   },
   authorization_expired: (env, r, named) => {
     const tenant = r.tenant ?? named;

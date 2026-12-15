@@ -7975,7 +7975,7 @@ var REASON_TEXT = {
   // Contract 1.6.0 (Tarvik V2 2.3): the organization's MFA rule and its shorter cap on agent authorizations.
   mfa_required: (env, r, named) => {
     const tenant = r.tenant ?? named;
-    return `Tu organizaci\xF3n ${tenant === null ? "" : `${tenant} `}exige verificaci\xF3n en dos pasos: entra a la app, verifica y corre ${loginCommand(env)} para volver a autorizar.`;
+    return `Tu organizaci\xF3n ${tenant === null ? "" : `${tenant} `}exige verificaci\xF3n en dos pasos: entra a la app, act\xEDvala o verifica y corre ${loginCommand(env)} para volver a autorizar.`;
   },
   authorization_expired: (env, r, named) => {
     const tenant = r.tenant ?? named;
