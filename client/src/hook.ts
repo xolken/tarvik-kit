@@ -4,8 +4,9 @@ import type { ContextPackage as SealedPackage } from '@tarvik/contract';
 import { configDir, readCredentials, saveCredentials, type Env } from './credentials.js';
 import { BASE_URLS, freshAccessToken } from './login.js';
 import { formatMoment, renderPackage } from './render.js';
-import { readProjectMap, resolveSources, SLUG, type RepoConfig, type Source } from './projects.js';
-import { pullProjectMap, shouldPullMissingMap } from './projectSync.js';
+import { findGitRemote } from './gitRemote.js';
+import { readProjectMap, resolveSources, saveProjectMap, SLUG, withRemoteFilled, type RepoConfig, type Source } from './projects.js';
+import { pullProjectMap, pushProjectMap, shouldPullMissingMap } from './projectSync.js';
 import { describeRejection, isSessionRefusal, parseRejection } from './commands/io.js';
 
 export type HookIo = {
@@ -170,10 +171,15 @@ export async function runSessionStartHook(io: HookIo): Promise<{ stdout: string;
     && (await pullProjectMap({ ...io, fetch: timed }, 'prod')) === 'pulled') {
     map = await readProjectMap(io.homeDir);
   }
-  const resolved = resolveSources(map, repo, io.cwd, io.homeDir);
-  if (resolved.sources.length === 0) return { stdout: '', exitCode: 0 };
+  // RES-091: the folder's repository finds the project when this computer has it at another path, and fills the entry once.
+  const remote = await findGitRemote(io.cwd);
+  const resolved = resolveSources(map, repo, io.cwd, io.homeDir, remote);
+  const filled = map === null || remote === null ? null : withRemoteFilled(map, io.cwd, io.homeDir, remote);
+  const fill = filled === null ? Promise.resolve() : saveProjectMap(io.homeDir, filled)
+    .then(() => pushProjectMap({ ...io, fetch: timed }, filled.env, filled)).then(() => undefined, () => undefined); // never blocks the start
+  if (resolved.sources.length === 0) { await fill; return { stdout: '', exitCode: 0 }; }
   const stale: Source[] = [];
-  const blocks = await Promise.all(resolved.sources.map((s) => blockFor(io, resolved.env, s, timed, stale)));
+  const [blocks] = await Promise.all([Promise.all(resolved.sources.map((s) => blockFor(io, resolved.env, s, timed, stale))), fill]);
   if (stale.length > 0) io.refreshLater?.(resolved.env, stale);
   const tenants = new Set(resolved.sources.map((s) => s.tenant));
   const warnings = blocks.some((b) => b.pkg?.degraded.includes('rules_over_budget') === true) ? [RULES_OVER_BUDGET] : [];

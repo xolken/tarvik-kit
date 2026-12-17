@@ -155,3 +155,16 @@ describe('logout', () => {
     expect(offline.saved()).toBeNull();
   });
 });
+
+describe('login names itself (RES-091)', () => {
+  it('sends a user agent with the system, so the approval page can say which client asked for the code', async () => {
+    let agent: string | null = null;
+    const base = io([granted]);
+    const fetch: ClientIo['fetch'] = async (url, init) => {
+      if (String(url).endsWith('/device/code')) agent = new Headers(init?.headers).get('user-agent');
+      return base.value.fetch(url, init);
+    };
+    await login('qa', { ...base.value, fetch });
+    expect(agent).toBe(`tarvik-cli (${process.platform})`);
+  });
+});

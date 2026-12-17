@@ -1,6 +1,6 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
-import { defaultCapture, projectMapPath, readProjectMap, resolveSources, type ProjectMap, type Source } from '../projects.js';
+import { resolve } from 'node:path';
+import { findGitRemote } from '../gitRemote.js';
+import { defaultCapture, readProjectMap, resolveSources, saveProjectMap, type ProjectMap, type Source } from '../projects.js';
 import { findRepoConfig } from '../hook.js';
 import { pullProjectMap, pushNotice, pushProjectMap } from '../projectSync.js';
 import { loginHint, type CommandArgs, type CommandIo } from './io.js';
@@ -8,15 +8,9 @@ import { loginHint, type CommandArgs, type CommandIo } from './io.js';
 const tilde = (path: string, home: string): string => (path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path);
 const describe = (sources: Source[]): string => sources.map((s) => `${s.tenant ?? '?'}/${s.corpus}`).join(' + ');
 
-async function save(home: string, map: ProjectMap): Promise<void> {
-  const path = projectMapPath(home);
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await writeFile(path, `${JSON.stringify(map, null, 2)}\n`, { mode: 0o600 });
-}
-
 /** RES-069: every local change also goes to the person's account, so another computer gets the map back. */
 async function saveAndPush(io: CommandIo, env: CommandArgs['env'], map: ProjectMap): Promise<void> {
-  await save(io.homeDir, map);
+  await saveProjectMap(io.homeDir, map);
   const notice = pushNotice(await pushProjectMap(io, env, map));
   if (notice !== null) io.print(notice);
 }
@@ -46,7 +40,7 @@ export async function projectCommand(io: CommandIo, action: 'add' | 'list' | 're
   const prefix = tilde(args.flags['path'] ?? io.cwd, io.homeDir);
   if (action === 'where') {
     // What tarvik-capture and tarvik-recall read: the sources of this folder and where its captures go by default.
-    const resolved = resolveSources(map, await findRepoConfig(io.cwd), io.cwd, io.homeDir);
+    const resolved = resolveSources(map, await findRepoConfig(io.cwd), io.cwd, io.homeDir, await findGitRemote(io.cwd));
     io.print(JSON.stringify({ env: resolved.env, mapped: resolved.mapped, sources: resolved.sources, capture: resolved.capture, personal: map.default[0] ?? null }));
     return 0;
   }
@@ -54,7 +48,7 @@ export async function projectCommand(io: CommandIo, action: 'add' | 'list' | 're
     io.print(`por defecto → ${describe(map.default)}`);
     for (const p of map.paths) {
       const capture = p.capture ?? defaultCapture(p.sources, map.default[0]?.tenant);
-      io.print(`${p.prefix} → ${describe(p.sources)}${capture === null ? '' : ` · captura → ${describe([capture])}`}`);
+      io.print(`${p.prefix}${p.remote === undefined ? '' : ` (${p.remote})`} → ${describe(p.sources)}${capture === null ? '' : ` · captura → ${describe([capture])}`}`);
     }
     return 0;
   }
@@ -66,7 +60,10 @@ export async function projectCommand(io: CommandIo, action: 'add' | 'list' | 're
   const existing = map.paths.find((p) => p.prefix === prefix)?.sources ?? [];
   const previous = map.paths.find((p) => p.prefix === prefix)?.capture;
   const keptCapture = capture ?? previous;
-  await saveAndPush(io, args.env, { ...map, paths: [...others, { prefix, sources: [{ tenant, corpus }, ...existing.filter((s) => !(s.tenant === tenant && s.corpus === corpus))], ...(keptCapture === undefined ? {} : { capture: keptCapture }) }] });
+  // RES-091: the folder's repository goes with the entry, so another computer finds it at another path.
+  const folder = resolve(io.cwd, (args.flags['path'] ?? io.cwd).replace(/^~(?=\/|$)/, io.homeDir));
+  const remote = (await findGitRemote(folder)) ?? map.paths.find((p) => p.prefix === prefix)?.remote;
+  await saveAndPush(io, args.env, { ...map, paths: [...others, { prefix, sources: [{ tenant, corpus }, ...existing.filter((s) => !(s.tenant === tenant && s.corpus === corpus))], ...(keptCapture === undefined ? {} : { capture: keptCapture }), ...(remote === undefined ? {} : { remote }) }] });
   return 0;
 }
 

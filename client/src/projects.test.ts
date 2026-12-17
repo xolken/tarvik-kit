@@ -62,3 +62,35 @@ describe('readProjectMap', () => {
     expect(await readProjectMap(home)).toBeNull();
   });
 });
+
+describe('resolveSources by repository (RES-091)', () => {
+  const byRemote: ProjectMap = {
+    env: 'prod',
+    default: [{ tenant: 'ana', corpus: 'personal' }],
+    paths: [
+      { prefix: '~/Projects/tarvik', sources: [{ tenant: 'xolken', corpus: 'tarvik' }], remote: 'github.com/xolken/tarvik' },
+      { prefix: '~/code/tarvik-old', sources: [{ tenant: 'xolken', corpus: 'viejo' }], remote: 'github.com/xolken/tarvik' },
+      { prefix: '~/Projects/portal', sources: [{ tenant: 'xolken', corpus: 'portal' }] },
+    ],
+  };
+  it('finds the project by its repository when the folder is at another path on this computer', () => {
+    const r = resolveSources(byRemote, null, '/Users/s/dev/tarvik/apps', HOME, 'github.com/xolken/tarvik');
+    expect(r).toMatchObject({ mapped: true, sources: [{ tenant: 'xolken', corpus: 'tarvik' }] });
+  });
+  it('lets a matching prefix win over the repository', () => {
+    const r = resolveSources(byRemote, null, '/Users/s/Projects/portal', HOME, 'github.com/xolken/tarvik');
+    expect(r.sources).toEqual([{ tenant: 'xolken', corpus: 'portal' }]);
+  });
+  it('uses the default when neither the path nor the repository is in the map', () => {
+    const r = resolveSources(byRemote, null, '/Users/s/dev/otro', HOME, 'github.com/xolken/otro');
+    expect(r).toMatchObject({ mapped: false, sources: [{ tenant: 'ana', corpus: 'personal' }] });
+  });
+  it('reads a map whose entries carry a remote, and ignores a remote that is not a string', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'tarvik-home-'));
+    await mkdir(join(home, '.config', 'tarvik'), { recursive: true });
+    await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify(byRemote));
+    expect((await readProjectMap(home))?.paths[0]?.remote).toBe('github.com/xolken/tarvik');
+    await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify({ ...byRemote, paths: [{ ...byRemote.paths[0], remote: 7 }] }));
+    expect(await readProjectMap(home)).toBeNull();
+  });
+});
