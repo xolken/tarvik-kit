@@ -1,11 +1,13 @@
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { configDir, type Env } from './credentials.js';
+import { REMOTE } from './gitRemote.js';
 
 /** Where a folder's knowledge lives: a tenant and a corpus. A repo file written before V1a may not name the tenant. */
 export type Source = { tenant: string | null; corpus: string };
 /** `capture`: where an agent's captures go by default in that folder (tarvik-capture); without it, the organization source. */
-export type ProjectMap = { env: Env; default: Source[]; paths: { prefix: string; sources: Source[]; capture?: Source }[] };
+/** `remote` (RES-091): the entry's repository (`github.com/xolken/tarvik`), so another computer finds it at another path. */
+export type ProjectMap = { env: Env; default: Source[]; paths: { prefix: string; sources: Source[]; capture?: Source; remote?: string }[] };
 export type RepoConfig = { corpus: string; tenant: string | null; env: Env | null };
 export type Resolved = { env: Env; sources: Source[]; mapped: boolean; capture: Source | null };
 
@@ -17,12 +19,41 @@ const expand = (prefix: string, home: string): string => (prefix === '~' || pref
 const isUnder = (cwd: string, folder: string): boolean => cwd === folder || cwd.startsWith(`${folder}/`);
 const sameSource = (a: Source, b: Source): boolean => a.tenant === b.tenant && a.corpus === b.corpus;
 
-/** RES-037: longest prefix of the map, plus the repo's own file; the organization's packages go before the personal one. */
-export function resolveSources(map: ProjectMap | null, repo: RepoConfig | null, cwd: string, home: string): Resolved {
-  const entry = (map?.paths ?? [])
-    .map((p) => ({ ...p, folder: expand(p.prefix, home) }))
+/** The entry with the longest prefix that holds the folder. */
+export function prefixEntry(map: ProjectMap | null, cwd: string, home: string): ProjectMap['paths'][number] | undefined {
+  return (map?.paths ?? [])
+    .map((p) => ({ entry: p, folder: expand(p.prefix, home) }))
     .filter((p) => isUnder(cwd, p.folder))
-    .sort((a, b) => b.folder.length - a.folder.length)[0];
+    .sort((a, b) => b.folder.length - a.folder.length)[0]?.entry;
+}
+
+/**
+ * RES-091: the map with the folder's prefix entry given its repository, or null when there is nothing to fill. Only when the
+ * entry's folder IS the repository's root (final review I2): a monorepo's subfolders or a parent folder keep no remote.
+ */
+export function withRemoteFilled(map: ProjectMap, cwd: string, home: string, repo: { root: string; remote: string | null }): ProjectMap | null {
+  const entry = prefixEntry(map, cwd, home);
+  if (repo.remote === null || entry === undefined || entry.remote !== undefined || expand(entry.prefix, home) !== repo.root) return null;
+  const remote = repo.remote;
+  return { ...map, paths: map.paths.map((p) => (p === entry ? { ...p, remote } : p)) };
+}
+
+/** Written to a temporary file and renamed, so two session starts never leave a partial map. */
+export async function saveProjectMap(home: string, map: ProjectMap): Promise<void> {
+  const path = projectMapPath(home);
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(temp, `${JSON.stringify(map, null, 2)}\n`, { mode: 0o600 });
+  await rename(temp, path);
+}
+
+/**
+ * RES-037: longest prefix of the map, plus the repo's own file; the organization's packages go before the personal one.
+ * RES-091: with no prefix for the folder, the first entry with the folder's repository (`remote`), so a project cloned at
+ * another path on another computer keeps its sources. A prefix always wins.
+ */
+export function resolveSources(map: ProjectMap | null, repo: RepoConfig | null, cwd: string, home: string, remote: string | null = null): Resolved {
+  const entry = prefixEntry(map, cwd, home) ?? (remote === null ? undefined : map?.paths.find((p) => p.remote === remote));
   // A V0b repo file names no tenant: take the one the map gives the same corpus, so the header can be sent (final review #2).
   const mapTenant = (corpus: string): string | null => [...(entry?.sources ?? []), ...(map?.paths.flatMap((p) => p.sources) ?? [])].find((s) => s.corpus === corpus && s.tenant !== null)?.tenant ?? null;
   const fromRepo: Source[] = repo === null ? [] : [{ tenant: repo.tenant ?? mapTenant(repo.corpus), corpus: repo.corpus }];
@@ -54,9 +85,10 @@ export async function readProjectMap(home: string): Promise<ProjectMap | null> {
     const paths: unknown = Reflect.get(value, 'paths');
     if ((env !== 'qa' && env !== 'prod') || !Array.isArray(fallback) || !fallback.every(isSource) || !Array.isArray(paths)) return null;
     const field = (p: unknown, key: string): unknown => (typeof p === 'object' && p !== null ? Reflect.get(p, key) : null);
-    const entries = paths.map((p: unknown) => ({ prefix: field(p, 'prefix'), sources: field(p, 'sources'), capture: field(p, 'capture') ?? undefined }));
+    const entries = paths.map((p: unknown) => ({ prefix: field(p, 'prefix'), sources: field(p, 'sources'), capture: field(p, 'capture') ?? undefined, remote: field(p, 'remote') ?? undefined }));
     if (!entries.every((p) => typeof p.prefix === 'string' && Array.isArray(p.sources) && p.sources.every(isSource) && (p.capture === undefined || isSource(p.capture)))) return null;
-    return { env, default: fallback, paths: entries as ProjectMap['paths'] }; // every entry was checked just above
+    // A remote the account would refuse (hand-edited, say) is dropped, never the map: a bad one would make every push fail.
+    return { env, default: fallback, paths: entries.map(({ remote, ...p }) => (typeof remote === 'string' && remote.length <= 300 && REMOTE.test(remote) ? { ...p, remote } : p)) as ProjectMap['paths'] };
   } catch {
     return null;
   }

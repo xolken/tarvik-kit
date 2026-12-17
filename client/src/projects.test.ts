@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { readProjectMap, resolveSources, type ProjectMap } from './projects.js';
+import { readProjectMap, resolveSources, withRemoteFilled, type ProjectMap } from './projects.js';
 
 const HOME = '/Users/s';
 const map: ProjectMap = {
@@ -60,5 +60,50 @@ describe('readProjectMap', () => {
     expect(await readProjectMap(home)).toEqual(map);
     await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify({ ...map, default: [{ tenant: '../x', corpus: 'p' }] }));
     expect(await readProjectMap(home)).toBeNull();
+  });
+});
+
+describe('resolveSources by repository (RES-091)', () => {
+  const byRemote: ProjectMap = {
+    env: 'prod',
+    default: [{ tenant: 'ana', corpus: 'personal' }],
+    paths: [
+      { prefix: '~/Projects/tarvik', sources: [{ tenant: 'xolken', corpus: 'tarvik' }], remote: 'github.com/xolken/tarvik' },
+      { prefix: '~/code/tarvik-old', sources: [{ tenant: 'xolken', corpus: 'viejo' }], remote: 'github.com/xolken/tarvik' },
+      { prefix: '~/Projects/portal', sources: [{ tenant: 'xolken', corpus: 'portal' }] },
+    ],
+  };
+  it('finds the project by its repository when the folder is at another path on this computer', () => {
+    const r = resolveSources(byRemote, null, '/Users/s/dev/tarvik/apps', HOME, 'github.com/xolken/tarvik');
+    expect(r).toMatchObject({ mapped: true, sources: [{ tenant: 'xolken', corpus: 'tarvik' }] });
+  });
+  it('lets a matching prefix win over the repository', () => {
+    const r = resolveSources(byRemote, null, '/Users/s/Projects/portal', HOME, 'github.com/xolken/tarvik');
+    expect(r.sources).toEqual([{ tenant: 'xolken', corpus: 'portal' }]);
+  });
+  it('uses the default when neither the path nor the repository is in the map', () => {
+    const r = resolveSources(byRemote, null, '/Users/s/dev/otro', HOME, 'github.com/xolken/otro');
+    expect(r).toMatchObject({ mapped: false, sources: [{ tenant: 'ana', corpus: 'personal' }] });
+  });
+  it('reads a map whose entries carry a remote, and drops a remote the account would refuse (final review)', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'tarvik-home-'));
+    await mkdir(join(home, '.config', 'tarvik'), { recursive: true });
+    await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify(byRemote));
+    expect((await readProjectMap(home))?.paths[0]?.remote).toBe('github.com/xolken/tarvik');
+    for (const bad of [7, 'GitHub.com/X', 'https://github.com/x']) {
+      await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify({ ...byRemote, paths: [{ ...byRemote.paths[0], remote: bad }] }));
+      const read = await readProjectMap(home);
+      expect(read?.paths[0]).toEqual({ prefix: '~/Projects/tarvik', sources: [{ tenant: 'xolken', corpus: 'tarvik' }] });
+    }
+  });
+  it('fills the remote only on the entry that is the repository root (final review I2)', () => {
+    const mono: ProjectMap = { env: 'prod', default: [], paths: [
+      { prefix: '~/mono/apps/a', sources: [{ tenant: 'x', corpus: 'a' }] },
+      { prefix: '~/Projects', sources: [{ tenant: 'x', corpus: 'p' }] },
+      { prefix: '~/mono', sources: [{ tenant: 'x', corpus: 'm' }] },
+    ] };
+    expect(withRemoteFilled(mono, '/Users/s/mono/apps/a/src', HOME, { root: '/Users/s/mono', remote: 'github.com/x/mono' })).toBeNull();
+    expect(withRemoteFilled(mono, '/Users/s/Projects/repo', HOME, { root: '/Users/s/Projects/repo', remote: 'github.com/x/repo' })).toBeNull();
+    expect(withRemoteFilled(mono, '/Users/s/mono/docs', HOME, { root: '/Users/s/mono', remote: 'github.com/x/mono' })?.paths[2]).toMatchObject({ remote: 'github.com/x/mono' });
   });
 });

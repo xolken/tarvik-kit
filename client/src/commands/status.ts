@@ -1,3 +1,4 @@
+import { findGitRemote } from '../gitRemote.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { configDir } from '../credentials.js';
@@ -26,7 +27,7 @@ type Entry = { source: string; health: Health } | { source: string; error: Sourc
  * `--json` prints one array in source order: `{ source, health }` as always, and `{ source, error }` for a source it could not read.
  */
 export async function statusCommand(io: CommandIo, args: CommandArgs): Promise<number> {
-  const resolved = resolveSources(await readProjectMap(io.homeDir), await findRepoConfig(io.cwd), io.cwd, io.homeDir);
+  const resolved = resolveSources(await readProjectMap(io.homeDir), await findRepoConfig(io.cwd), io.cwd, io.homeDir, await findGitRemote(io.cwd));
   const entries: Entry[] = [];
   for (const source of resolved.sources) {
     const res = await apiFetch(io, args.env, source.tenant, `/v1/health-report?corpus=${encodeURIComponent(source.corpus)}`);

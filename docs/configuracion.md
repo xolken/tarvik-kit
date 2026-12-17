@@ -38,7 +38,8 @@ Es personal, de tu máquina. Lo escribe `tarvik project add` y lo puedes editar 
     {
       "prefix": "~/Projects/portal",
       "sources": [{ "tenant": "acme", "corpus": "portal" }, { "tenant": "ana", "corpus": "personal" }],
-      "capture": { "tenant": "acme", "corpus": "portal" }
+      "capture": { "tenant": "acme", "corpus": "portal" },
+      "remote": "github.com/acme/portal"
     }
   ]
 }
@@ -51,6 +52,7 @@ Es personal, de tu máquina. Lo escribe `tarvik project add` y lo puedes editar 
 | `paths[].prefix` | La carpeta. Acepta `~`, y cubre también sus subcarpetas. |
 | `paths[].sources` | Lo que se carga en esa carpeta. |
 | `paths[].capture` | Adónde van las capturas del agente. Es opcional. |
+| `paths[].remote` | El repositorio de la carpeta, sin usuario ni token. Lo escribe `tarvik project add` cuando la carpeta es la raíz de un repositorio git (no una subcarpeta), y sirve para encontrar el proyecto en otro equipo aunque esté en otra ruta. |
 
 Si el archivo está mal formado, se trata como si no existiera: el arranque nunca se rompe por él.
 
@@ -68,12 +70,38 @@ Si editas el archivo a mano, el cambio se sube con el siguiente `tarvik project 
 ## Cómo se resuelven las fuentes
 
 1. Se toma la entrada del mapa con el prefijo **más largo** que contenga la carpeta.
+   Si ninguna la contiene y la carpeta está en un repositorio git, se toma la primera entrada con ese mismo `remote`.
 2. Las fuentes son la del `.claude/tarvik.json` del repo más las de esa entrada, sin repetir.
 3. Si no hay archivo ni entrada, se usa `default`, y el arranque sugiere `tarvik project add`.
 4. Las fuentes de la organización van **antes** que las personales. Si una regla de la organización choca con una personal, gana la de la organización: las personales solo pueden agregar exigencias.
 5. **Capturas:** van a `capture` si la carpeta lo define; si no, a la primera fuente que no sea personal; y si no hay ninguna, a la personal.
 
 `tarvik project where` muestra el resultado para la carpeta actual.
+
+## Cambiar de equipo
+
+Casi todo lo que usa Tarvik vive en tu cuenta, no en tu equipo. Al pasar a otro equipo:
+
+| Qué | Dónde vive | En el equipo nuevo |
+|---|---|---|
+| Reglas, decisiones, fichas y aprendizajes | En Tarvik | Llegan en el primer arranque. |
+| Tu mapa de proyectos | En tu cuenta (copia en `projects.json`) | El arranque lo trae solo. |
+| Tu sesión (`credentials.<entorno>.json`) | En el equipo | Abres sesión otra vez. |
+| La copia para arrancar sin red (`cache/`) | En el equipo | Se regenera sola. |
+
+Pasos:
+
+1. Instala el kit.
+2. Corre `! tarvik login`.
+3. Abre Claude Code en uno de tus proyectos: el arranque trae tu mapa y las reglas del proyecto.
+
+**Tus repositorios pueden estar en otra ruta.** Cuando asocias una carpeta que es un repositorio git, el mapa guarda también su repositorio (`"remote": "github.com/acme/portal"`). Si en el equipo nuevo el repositorio está en otra ruta, el arranque lo reconoce por el repositorio y carga sus fuentes igual. Solo se guarda en la entrada de la raíz del repositorio: en un monorepo, las entradas de sus subcarpetas no lo llevan.
+
+Las entradas que asociaste antes se completan solas la próxima vez que abras ese proyecto en el equipo viejo con el kit actualizado, siempre que ese equipo ya haya sincronizado el mapa con tu cuenta. Si no, corre `! tarvik project sync` una vez. Si tu cuenta no acepta el cambio, por ejemplo sin red, se reintenta en el siguiente arranque.
+
+Detalles:
+- Actualiza el kit en todos tus equipos: una versión anterior a la 1.11.0 que guarde el mapa borra los repositorios.
+- Si clonas con un alias de ssh propio (`github-trabajo:acme/portal`), el repositorio no coincide con el de un equipo que clona por https. Usa la misma URL en los dos.
 
 ## Entornos: producción y QA
 

@@ -35,6 +35,8 @@ type TokenAnswer = { access_token?: string; refresh_token?: string; expires_in?:
 const form = (values: Record<string, string>): RequestInit => ({
   method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(values).toString(),
 });
+/** RES-091: the approval page shows which client asked for the code and from which system. */
+const USER_AGENT = `tarvik-cli (${process.platform})`;
 
 function toCredentials(answer: TokenAnswer, now: Date, previousRefresh?: string): Credentials | null {
   const refresh = answer.refresh_token ?? previousRefresh;
@@ -45,7 +47,8 @@ function toCredentials(answer: TokenAnswer, now: Date, previousRefresh?: string)
 /** `tarvik login`: OAuth device grant (RFC 8628) against Tarvik's authorization server, for the API as resource (RES-028). */
 export async function login(env: Env, io: ClientIo): Promise<Result<object, LoginError>> {
   const urls = BASE_URLS[env];
-  const codeResponse = await io.fetch(`${urls.web}/api/auth/device/code`, form({ client_id: CLIENT_ID, scope: SCOPE, resource: urls.api }));
+  const request = form({ client_id: CLIENT_ID, scope: SCOPE, resource: urls.api });
+  const codeResponse = await io.fetch(`${urls.web}/api/auth/device/code`, { ...request, headers: { ...(request.headers as Record<string, string>), 'user-agent': USER_AGENT } });
   const started = codeResponse.ok ? ((await codeResponse.json().catch(() => null)) as DeviceCode | null) : null;
   if (started === null || typeof started.device_code !== 'string') return { ok: false, error: 'server_error' };
   io.print(`Abre ${started.verification_uri_complete} y confirma el código ${started.user_code}.`);

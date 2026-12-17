@@ -40,6 +40,11 @@ async function saveState(home: string, env: Env, state: { etag: string | null; c
   await writeFile(path, `${JSON.stringify(state)}\n`, { mode: 0o600 });
 }
 
+/** Whether this computer ever synced the map: without an ETag a push goes with If-Match * and would replace the account's. */
+export async function hasSyncedMap(home: string, env: Env): Promise<boolean> {
+  return (await readEtag(home, env)) !== null;
+}
+
 const DAY_MS = 86_400_000;
 
 /** The session start asks the account for a missing map at most once a day: a person who never saved one pays no request per start. */

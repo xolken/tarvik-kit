@@ -103,6 +103,39 @@ describe('tarvik import', () => {
 });
 
 describe('tarvik project', () => {
+  it('final review I2: add in a subfolder of a repository, or outside one under a dotfiles repo, saves no remote', async () => {
+    const { home, io } = await setup();
+    await mkdir(join(home, '.git'), { recursive: true });
+    await writeFile(join(home, '.git', 'config'), '[remote "origin"]\n\turl = git@github.com:simon/dotfiles.git\n');
+    await mkdir(join(home, 'Projects', 'portal'), { recursive: true });
+    await projectCommand(io, 'add', { env: 'prod', positional: [], flags: { tenant: 'xolken', corpus: 'portal' }, switches: [] });
+    const saved = JSON.parse(await readFile(join(home, '.config', 'tarvik', 'projects.json'), 'utf8')) as { paths: { remote?: string }[] };
+    expect(saved.paths[0]?.remote).toBeUndefined();
+  });
+
+  it('final review: editing an entry keeps its place in the map', async () => {
+    const { home, io } = await setup();
+    await projectCommand(io, 'add', { env: 'prod', positional: [], flags: { tenant: 'xolken', corpus: 'portal' }, switches: [] });
+    await projectCommand(io, 'add', { env: 'prod', positional: [], flags: { tenant: 'xolken', corpus: 'otro', path: '~/Projects/otro' }, switches: [] });
+    await projectCommand(io, 'add', { env: 'prod', positional: [], flags: { tenant: 'xolken', corpus: 'extra' }, switches: [] });
+    const saved = JSON.parse(await readFile(join(home, '.config', 'tarvik', 'projects.json'), 'utf8')) as { paths: { prefix: string }[] };
+    expect(saved.paths.map((p) => p.prefix)).toEqual(['~/Projects/portal', '~/Projects/otro']);
+  });
+
+  it('RES-091: add inside a git repository saves its remote, and where finds it from another path', async () => {
+    const { home, io, lines } = await setup();
+    await mkdir(join(home, 'Projects', 'portal', '.git'), { recursive: true });
+    await writeFile(join(home, 'Projects', 'portal', '.git', 'config'), '[remote "origin"]\n\turl = git@github.com:Xolken/Portal.git\n');
+    await projectCommand(io, 'add', { env: 'prod', positional: [], flags: { tenant: 'xolken', corpus: 'portal' }, switches: [] });
+    const saved = JSON.parse(await readFile(join(home, '.config', 'tarvik', 'projects.json'), 'utf8')) as { paths: { prefix: string; remote?: string }[] };
+    expect(saved.paths).toEqual([{ prefix: '~/Projects/portal', sources: [{ tenant: 'xolken', corpus: 'portal' }], remote: 'github.com/xolken/portal' }]);
+    const elsewhere = join(home, 'dev', 'portal-clone');
+    await mkdir(join(elsewhere, '.git'), { recursive: true });
+    await writeFile(join(elsewhere, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/xolken/portal\n');
+    await projectCommand({ ...io, cwd: elsewhere }, 'where', { env: 'prod', positional: [], flags: {}, switches: [] });
+    expect(JSON.parse(lines.at(-1) ?? '{}')).toMatchObject({ mapped: true, sources: [{ tenant: 'xolken', corpus: 'portal' }] });
+  });
+
   it('tells the skills where this folder reads from and where captures go', async () => {
     const { home, io, lines } = await setup();
     await projectCommand(io, 'add', { env: 'prod', positional: [], flags: { tenant: 'xolken', corpus: 'portal' }, switches: [] });
