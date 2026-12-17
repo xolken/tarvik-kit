@@ -335,10 +335,45 @@ describe('session start hook and the repository of a project (RES-091)', () => {
     expect(contextOf(out.stdout)).not.toContain('tarvik project add');
   });
 
+  it('final review I3: keeps the local map unchanged when the account does not take the fill, and tries again next start', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'tarvik-home-'));
+    await mkdir(join(home, '.config', 'tarvik'), { recursive: true });
+    await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify({ env: 'prod', default: [], paths: [{ prefix: '~/Projects/portal', sources: [{ tenant: 'xolken', corpus: 'portal' }] }] }));
+    await writeFile(join(home, '.config', 'tarvik', 'projects.sync.prod.json'), JSON.stringify({ etag: '"t1"', checkedAt: NOW.toISOString() }));
+    await saveCredentials(home, 'prod', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
+    const cwd = join(home, 'Projects', 'portal');
+    await mkdir(join(cwd, '.git'), { recursive: true });
+    await writeFile(join(cwd, '.git', 'config'), remoteConfig('https://github.com/xolken/portal.git'));
+    let puts = 0;
+    const fetch: HookIo['fetch'] = async (url, init) => {
+      if (url.endsWith('/v1/me/projects') && init?.method === 'PUT') { puts += 1; return new Response('{}', { status: 409 }); }
+      return Response.json(pkg());
+    };
+    await runSessionStartHook(io({ cwd, homeDir: home, fetch }));
+    await runSessionStartHook(io({ cwd, homeDir: home, fetch }));
+    const saved = JSON.parse(await readFile(join(home, '.config', 'tarvik', 'projects.json'), 'utf8')) as { paths: { remote?: string }[] };
+    expect(saved.paths[0]?.remote).toBeUndefined();
+    expect(puts).toBe(2);
+  });
+
+  it('final review I3: never pushes the fill from a computer that never synced (it would overwrite the account with If-Match *)', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'tarvik-home-'));
+    await mkdir(join(home, '.config', 'tarvik'), { recursive: true });
+    await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify({ env: 'prod', default: [], paths: [{ prefix: '~/Projects/portal', sources: [{ tenant: 'xolken', corpus: 'portal' }] }] }));
+    await saveCredentials(home, 'prod', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
+    const cwd = join(home, 'Projects', 'portal');
+    await mkdir(join(cwd, '.git'), { recursive: true });
+    await writeFile(join(cwd, '.git', 'config'), remoteConfig('https://github.com/xolken/portal.git'));
+    let puts = 0;
+    await runSessionStartHook(io({ cwd, homeDir: home, fetch: async (url, init) => { if (init?.method === 'PUT') puts += 1; return Response.json(pkg()); } }));
+    expect(puts).toBe(0);
+  });
+
   it('fills the remote of an entry found by its prefix, once, and saves it to the account', async () => {
     const home = await mkdtemp(join(tmpdir(), 'tarvik-home-'));
     await mkdir(join(home, '.config', 'tarvik'), { recursive: true });
     await writeFile(join(home, '.config', 'tarvik', 'projects.json'), JSON.stringify({ env: 'prod', default: [], paths: [{ prefix: '~/Projects/portal', sources: [{ tenant: 'xolken', corpus: 'portal' }] }] }));
+    await writeFile(join(home, '.config', 'tarvik', 'projects.sync.prod.json'), JSON.stringify({ etag: '"t1"', checkedAt: NOW.toISOString() }));
     await saveCredentials(home, 'prod', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-03T16:00:00.000Z', savedAt: NOW.toISOString() });
     const cwd = join(home, 'Projects', 'portal');
     await mkdir(join(cwd, '.git'), { recursive: true });

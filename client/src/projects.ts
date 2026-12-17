@@ -1,6 +1,7 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { configDir, type Env } from './credentials.js';
+import { REMOTE } from './gitRemote.js';
 
 /** Where a folder's knowledge lives: a tenant and a corpus. A repo file written before V1a may not name the tenant. */
 export type Source = { tenant: string | null; corpus: string };
@@ -26,17 +27,24 @@ export function prefixEntry(map: ProjectMap | null, cwd: string, home: string): 
     .sort((a, b) => b.folder.length - a.folder.length)[0]?.entry;
 }
 
-/** RES-091: the map with the folder's prefix entry given its repository, or null when there is nothing to fill. */
-export function withRemoteFilled(map: ProjectMap, cwd: string, home: string, remote: string): ProjectMap | null {
+/**
+ * RES-091: the map with the folder's prefix entry given its repository, or null when there is nothing to fill. Only when the
+ * entry's folder IS the repository's root (final review I2): a monorepo's subfolders or a parent folder keep no remote.
+ */
+export function withRemoteFilled(map: ProjectMap, cwd: string, home: string, repo: { root: string; remote: string | null }): ProjectMap | null {
   const entry = prefixEntry(map, cwd, home);
-  if (entry === undefined || entry.remote !== undefined) return null;
+  if (repo.remote === null || entry === undefined || entry.remote !== undefined || expand(entry.prefix, home) !== repo.root) return null;
+  const remote = repo.remote;
   return { ...map, paths: map.paths.map((p) => (p === entry ? { ...p, remote } : p)) };
 }
 
+/** Written to a temporary file and renamed, so two session starts never leave a partial map. */
 export async function saveProjectMap(home: string, map: ProjectMap): Promise<void> {
   const path = projectMapPath(home);
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await writeFile(path, `${JSON.stringify(map, null, 2)}\n`, { mode: 0o600 });
+  const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(temp, `${JSON.stringify(map, null, 2)}\n`, { mode: 0o600 });
+  await rename(temp, path);
 }
 
 /**
@@ -78,10 +86,9 @@ export async function readProjectMap(home: string): Promise<ProjectMap | null> {
     if ((env !== 'qa' && env !== 'prod') || !Array.isArray(fallback) || !fallback.every(isSource) || !Array.isArray(paths)) return null;
     const field = (p: unknown, key: string): unknown => (typeof p === 'object' && p !== null ? Reflect.get(p, key) : null);
     const entries = paths.map((p: unknown) => ({ prefix: field(p, 'prefix'), sources: field(p, 'sources'), capture: field(p, 'capture') ?? undefined, remote: field(p, 'remote') ?? undefined }));
-    if (!entries.every((p) => typeof p.prefix === 'string' && Array.isArray(p.sources) && p.sources.every(isSource) && (p.capture === undefined || isSource(p.capture))
-      && (p.remote === undefined || typeof p.remote === 'string'))) return null;
-    // Every entry was checked just above; an absent remote stays absent (no `remote: undefined` key in what is saved).
-    return { env, default: fallback, paths: entries.map(({ remote, ...p }) => (remote === undefined ? p : { ...p, remote })) as ProjectMap['paths'] };
+    if (!entries.every((p) => typeof p.prefix === 'string' && Array.isArray(p.sources) && p.sources.every(isSource) && (p.capture === undefined || isSource(p.capture)))) return null;
+    // A remote the account would refuse (hand-edited, say) is dropped, never the map: a bad one would make every push fail.
+    return { env, default: fallback, paths: entries.map(({ remote, ...p }) => (typeof remote === 'string' && remote.length <= 300 && REMOTE.test(remote) ? { ...p, remote } : p)) as ProjectMap['paths'] };
   } catch {
     return null;
   }

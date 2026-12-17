@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { findGitRemote } from '../gitRemote.js';
+import { findGitRemote, findGitRepo } from '../gitRemote.js';
 import { defaultCapture, readProjectMap, resolveSources, saveProjectMap, type ProjectMap, type Source } from '../projects.js';
 import { findRepoConfig } from '../hook.js';
 import { pullProjectMap, pushNotice, pushProjectMap } from '../projectSync.js';
@@ -62,8 +62,13 @@ export async function projectCommand(io: CommandIo, action: 'add' | 'list' | 're
   const keptCapture = capture ?? previous;
   // RES-091: the folder's repository goes with the entry, so another computer finds it at another path.
   const folder = resolve(io.cwd, (args.flags['path'] ?? io.cwd).replace(/^~(?=\/|$)/, io.homeDir));
-  const remote = (await findGitRemote(folder)) ?? map.paths.find((p) => p.prefix === prefix)?.remote;
-  await saveAndPush(io, args.env, { ...map, paths: [...others, { prefix, sources: [{ tenant, corpus }, ...existing.filter((s) => !(s.tenant === tenant && s.corpus === corpus))], ...(keptCapture === undefined ? {} : { capture: keptCapture }), ...(remote === undefined ? {} : { remote }) }] });
+  // Only when the folder is the repository's root (final review I2): never a monorepo's subfolder nor a home under dotfiles.
+  const gitRepo = await findGitRepo(folder);
+  const remote = gitRepo !== null && gitRepo.root === folder && gitRepo.remote !== null ? gitRepo.remote : undefined;
+  const updated: ProjectMap['paths'][number] = { prefix, sources: [{ tenant, corpus }, ...existing.filter((s) => !(s.tenant === tenant && s.corpus === corpus))], ...(keptCapture === undefined ? {} : { capture: keptCapture }), ...(remote === undefined ? {} : { remote }) };
+  // An edited entry keeps its place (final review): with two clones of one repository, the first one stays the first.
+  const at = map.paths.findIndex((p) => p.prefix === prefix);
+  await saveAndPush(io, args.env, { ...map, paths: at === -1 ? [...map.paths, updated] : map.paths.map((p, n) => (n === at ? updated : p)) });
   return 0;
 }
 

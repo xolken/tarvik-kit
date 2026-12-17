@@ -4,9 +4,9 @@ import type { ContextPackage as SealedPackage } from '@tarvik/contract';
 import { configDir, readCredentials, saveCredentials, type Env } from './credentials.js';
 import { BASE_URLS, freshAccessToken } from './login.js';
 import { formatMoment, renderPackage } from './render.js';
-import { findGitRemote } from './gitRemote.js';
-import { readProjectMap, resolveSources, saveProjectMap, SLUG, withRemoteFilled, type RepoConfig, type Source } from './projects.js';
-import { pullProjectMap, pushProjectMap, shouldPullMissingMap } from './projectSync.js';
+import { findGitRepo } from './gitRemote.js';
+import { readProjectMap, resolveSources, saveProjectMap, SLUG, withRemoteFilled, type ProjectMap, type RepoConfig, type Source } from './projects.js';
+import { hasSyncedMap, pullProjectMap, pushProjectMap, shouldPullMissingMap } from './projectSync.js';
 import { describeRejection, isSessionRefusal, parseRejection } from './commands/io.js';
 
 export type HookIo = {
@@ -158,6 +158,17 @@ async function blockFor(io: HookIo, env: Env, source: Source, timed: HookIo['fet
 
 const output = (context: string) => ({ stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } }), exitCode: 0 as const });
 
+/**
+ * RES-091: gives the folder's entry its repository in the account first and only then here (final review I3): a fill the
+ * account did not take stays undone locally and is tried again at the next start. Only from a computer that synced before
+ * (with an ETag), so it never replaces the account's map with If-Match *.
+ */
+async function fillRemote(io: HookIo, timed: HookIo['fetch'], map: ProjectMap, gitRepo: { root: string; remote: string | null }): Promise<void> {
+  const filled = withRemoteFilled(map, io.cwd, io.homeDir, gitRepo);
+  if (filled === null || !(await hasSyncedMap(io.homeDir, filled.env))) return;
+  if ((await pushProjectMap({ ...io, fetch: timed }, filled.env, filled)) === 'saved') await saveProjectMap(io.homeDir, filled);
+}
+
 /** Claude Code `SessionStart` hook (V0b §6.3, V1a §7.1): one sealed package per source, the organization first; never blocks the start. */
 export async function runSessionStartHook(io: HookIo): Promise<{ stdout: string; exitCode: 0 }> {
   const repo = await findConfig(io.cwd);
@@ -172,11 +183,9 @@ export async function runSessionStartHook(io: HookIo): Promise<{ stdout: string;
     map = await readProjectMap(io.homeDir);
   }
   // RES-091: the folder's repository finds the project when this computer has it at another path, and fills the entry once.
-  const remote = await findGitRemote(io.cwd);
-  const resolved = resolveSources(map, repo, io.cwd, io.homeDir, remote);
-  const filled = map === null || remote === null ? null : withRemoteFilled(map, io.cwd, io.homeDir, remote);
-  const fill = filled === null ? Promise.resolve() : saveProjectMap(io.homeDir, filled)
-    .then(() => pushProjectMap({ ...io, fetch: timed }, filled.env, filled)).then(() => undefined, () => undefined); // never blocks the start
+  const gitRepo = await findGitRepo(io.cwd);
+  const resolved = resolveSources(map, repo, io.cwd, io.homeDir, gitRepo?.remote ?? null);
+  const fill = map === null || gitRepo === null ? Promise.resolve() : fillRemote(io, timed, map, gitRepo).catch(() => undefined); // never blocks the start
   if (resolved.sources.length === 0) { await fill; return { stdout: '', exitCode: 0 }; }
   const stale: Source[] = [];
   const [blocks] = await Promise.all([Promise.all(resolved.sources.map((s) => blockFor(io, resolved.env, s, timed, stale))), fill]);

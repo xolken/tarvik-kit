@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { findGitRemote, normalizeRemote } from './gitRemote.js';
+import { findGitRemote, findGitRepo, normalizeRemote } from './gitRemote.js';
 
 describe('normalizeRemote (RES-091)', () => {
   it('gives https and ssh the same host/path, in lower case and without .git', () => {
@@ -45,5 +45,15 @@ describe('findGitRemote (RES-091)', () => {
     await writeFile(join(repo, '.git', 'config'), '[remote "upstream"]\n\turl = https://github.com/other/fork.git\n');
     expect(await findGitRemote(repo)).toBe('github.com/other/fork');
     expect(await findGitRemote(await mkdtemp(join(tmpdir(), 'tarvik-none-')))).toBeNull();
+  });
+});
+
+describe('findGitRepo (final review I2)', () => {
+  it('gives the repository root with its remote, from a subfolder', async () => {
+    const repo = await mkdtemp(join(tmpdir(), 'tarvik-repo-'));
+    await mkdir(join(repo, '.git'));
+    await writeFile(join(repo, '.git', 'config'), '[remote "origin"]\n\turl = git@github.com:xolken/mono.git\n');
+    await mkdir(join(repo, 'apps', 'b'), { recursive: true });
+    expect(await findGitRepo(join(repo, 'apps', 'b'))).toEqual({ root: repo, remote: 'github.com/xolken/mono' });
   });
 });

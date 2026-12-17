@@ -52,7 +52,7 @@ Es personal, de tu máquina. Lo escribe `tarvik project add` y lo puedes editar 
 | `paths[].prefix` | La carpeta. Acepta `~`, y cubre también sus subcarpetas. |
 | `paths[].sources` | Lo que se carga en esa carpeta. |
 | `paths[].capture` | Adónde van las capturas del agente. Es opcional. |
-| `paths[].remote` | El repositorio de la carpeta, sin usuario ni token. Lo escribe `tarvik project add` dentro de un repositorio git, y sirve para encontrar el proyecto en otro equipo aunque esté en otra ruta. |
+| `paths[].remote` | El repositorio de la carpeta, sin usuario ni token. Lo escribe `tarvik project add` cuando la carpeta es la raíz de un repositorio git (no una subcarpeta), y sirve para encontrar el proyecto en otro equipo aunque esté en otra ruta. |
 
 Si el archivo está mal formado, se trata como si no existiera: el arranque nunca se rompe por él.
 
@@ -95,7 +95,13 @@ Pasos:
 2. Corre `! tarvik login`.
 3. Abre Claude Code en uno de tus proyectos: el arranque trae tu mapa y las reglas del proyecto.
 
-**Tus repositorios pueden estar en otra ruta.** Cuando asocias una carpeta que es un repositorio git, el mapa guarda también su repositorio (`"remote": "github.com/acme/portal"`). Si en el equipo nuevo el repositorio está en otra ruta, el arranque lo reconoce por el repositorio y carga sus fuentes igual. Las entradas que asociaste antes se completan solas la próxima vez que abras ese proyecto en el equipo viejo con el kit actualizado. Actualiza el kit en todos tus equipos: una versión anterior a la 1.11.0 que guarde el mapa borra los repositorios.
+**Tus repositorios pueden estar en otra ruta.** Cuando asocias una carpeta que es un repositorio git, el mapa guarda también su repositorio (`"remote": "github.com/acme/portal"`). Si en el equipo nuevo el repositorio está en otra ruta, el arranque lo reconoce por el repositorio y carga sus fuentes igual. Solo se guarda en la entrada de la raíz del repositorio: en un monorepo, las entradas de sus subcarpetas no lo llevan.
+
+Las entradas que asociaste antes se completan solas la próxima vez que abras ese proyecto en el equipo viejo con el kit actualizado, siempre que ese equipo ya haya sincronizado el mapa con tu cuenta. Si no, corre `! tarvik project sync` una vez. Si tu cuenta no acepta el cambio, por ejemplo sin red, se reintenta en el siguiente arranque.
+
+Detalles:
+- Actualiza el kit en todos tus equipos: una versión anterior a la 1.11.0 que guarde el mapa borra los repositorios.
+- Si clonas con un alias de ssh propio (`github-trabajo:acme/portal`), el repositorio no coincide con el de un equipo que clona por https. Usa la misma URL en los dos.
 
 ## Entornos: producción y QA
 

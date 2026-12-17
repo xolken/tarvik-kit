@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
-const REMOTE = /^[a-z0-9.-]+\/[a-z0-9._~/-]+$/; // the shape the account accepts (/v1/me/projects)
+export const REMOTE = /^[a-z0-9.-]+\/[a-z0-9._~/-]+$/; // the shape the account accepts (/v1/me/projects)
 
 /**
  * RES-091 (Tarvik): a repository's origin as `host/path`, lower case, without scheme, user, token, port or `.git`, so the
@@ -57,14 +57,23 @@ function remoteUrl(config: string): string | null {
   return (urls.find((u) => u.name === 'origin') ?? urls[0])?.url ?? null;
 }
 
-/** The normalized remote of the repository the folder is in, reading files only (no git process): null outside a repository. */
-export async function findGitRemote(cwd: string): Promise<string | null> {
+/**
+ * The repository the folder is in: its root (the folder holding `.git`) and its normalized remote, reading files only (no
+ * git process). Null outside a repository. A remote belongs to the root only (final review I2): a subfolder of a monorepo,
+ * a parent folder of several repositories or a home under a dotfiles repository is not that repository.
+ */
+export async function findGitRepo(cwd: string): Promise<{ root: string; remote: string | null } | null> {
   for (let dir = cwd; ; dir = dirname(dir)) {
     const gitDir = await configDirOf(join(dir, '.git'));
     if (gitDir !== null) {
       const url = remoteUrl(await readFile(join(gitDir, 'config'), 'utf8').catch(() => ''));
-      return url === null ? null : normalizeRemote(url);
+      return { root: dir, remote: url === null ? null : normalizeRemote(url) };
     }
     if (dirname(dir) === dir) return null;
   }
+}
+
+/** The normalized remote of the repository the folder is in, or null. */
+export async function findGitRemote(cwd: string): Promise<string | null> {
+  return (await findGitRepo(cwd))?.remote ?? null;
 }

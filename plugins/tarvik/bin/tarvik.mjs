@@ -7366,8 +7366,8 @@ var require_dist = __commonJS({
 import { homedir } from "node:os";
 
 // src/projects.ts
-import { mkdir as mkdir2, readFile as readFile2, writeFile as writeFile2 } from "node:fs/promises";
-import { dirname, join as join2 } from "node:path";
+import { mkdir as mkdir2, readFile as readFile3, rename, writeFile as writeFile2 } from "node:fs/promises";
+import { dirname as dirname2, join as join3 } from "node:path";
 
 // src/credentials.ts
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -7400,25 +7400,97 @@ function isCredentials(value) {
   return ["accessToken", "refreshToken", "expiresAt", "savedAt"].every((k) => typeof Reflect.get(value, k) === "string");
 }
 
+// src/gitRemote.ts
+import { readFile as readFile2, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join as join2, resolve } from "node:path";
+var REMOTE = /^[a-z0-9.-]+\/[a-z0-9._~/-]+$/;
+function normalizeRemote(url) {
+  const value = url.trim();
+  let host;
+  let path;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+    try {
+      const parsed = new URL(value);
+      host = parsed.hostname;
+      path = parsed.pathname;
+    } catch {
+      return null;
+    }
+  } else {
+    const scp = /^(?:[^@/\s]+@)?([^:/\s]+):(?!\/)(.+)$/.exec(value);
+    if (scp === null) return null;
+    host = scp[1] ?? "";
+    path = scp[2] ?? "";
+  }
+  const key = `${host}/${path.replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "")}`.toLowerCase();
+  return key.length <= 300 && REMOTE.test(key) ? key : null;
+}
+async function configDirOf(dotGit) {
+  const info = await stat(dotGit).catch(() => null);
+  if (info === null) return null;
+  let gitDir = dotGit;
+  if (info.isFile()) {
+    const pointer = /^gitdir:\s*(.+)$/m.exec(await readFile2(dotGit, "utf8").catch(() => ""))?.[1]?.trim();
+    if (pointer === void 0) return null;
+    gitDir = isAbsolute(pointer) ? pointer : resolve(dirname(dotGit), pointer);
+  }
+  const common = (await readFile2(join2(gitDir, "commondir"), "utf8").catch(() => null))?.trim();
+  return common === void 0 || common === "" ? gitDir : resolve(gitDir, common);
+}
+function remoteUrl(config) {
+  const urls = [];
+  let current = null;
+  for (const line of config.split(/\r?\n/)) {
+    const section = /^\s*\[remote\s+"([^"]+)"\]\s*$/.exec(line);
+    if (section !== null) {
+      current = section[1] ?? null;
+      continue;
+    }
+    if (/^\s*\[/.test(line)) {
+      current = null;
+      continue;
+    }
+    const url = /^\s*url\s*=\s*(.+?)\s*$/.exec(line)?.[1];
+    if (current !== null && url !== void 0 && !urls.some((u) => u.name === current)) urls.push({ name: current, url });
+  }
+  return (urls.find((u) => u.name === "origin") ?? urls[0])?.url ?? null;
+}
+async function findGitRepo(cwd) {
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    const gitDir = await configDirOf(join2(dir, ".git"));
+    if (gitDir !== null) {
+      const url = remoteUrl(await readFile2(join2(gitDir, "config"), "utf8").catch(() => ""));
+      return { root: dir, remote: url === null ? null : normalizeRemote(url) };
+    }
+    if (dirname(dir) === dir) return null;
+  }
+}
+async function findGitRemote(cwd) {
+  return (await findGitRepo(cwd))?.remote ?? null;
+}
+
 // src/projects.ts
 var SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
-var projectMapPath = (home) => join2(configDir(home), "projects.json");
+var projectMapPath = (home) => join3(configDir(home), "projects.json");
 var expand = (prefix, home) => (prefix === "~" || prefix.startsWith("~/") ? `${home}${prefix.slice(1)}` : prefix).replace(/\/+$/, "");
 var isUnder = (cwd, folder) => cwd === folder || cwd.startsWith(`${folder}/`);
 var sameSource = (a, b) => a.tenant === b.tenant && a.corpus === b.corpus;
 function prefixEntry(map, cwd, home) {
   return (map?.paths ?? []).map((p) => ({ entry: p, folder: expand(p.prefix, home) })).filter((p) => isUnder(cwd, p.folder)).sort((a, b) => b.folder.length - a.folder.length)[0]?.entry;
 }
-function withRemoteFilled(map, cwd, home, remote) {
+function withRemoteFilled(map, cwd, home, repo) {
   const entry = prefixEntry(map, cwd, home);
-  if (entry === void 0 || entry.remote !== void 0) return null;
+  if (repo.remote === null || entry === void 0 || entry.remote !== void 0 || expand(entry.prefix, home) !== repo.root) return null;
+  const remote = repo.remote;
   return { ...map, paths: map.paths.map((p) => p === entry ? { ...p, remote } : p) };
 }
 async function saveProjectMap(home, map) {
   const path = projectMapPath(home);
-  await mkdir2(dirname(path), { recursive: true, mode: 448 });
-  await writeFile2(path, `${JSON.stringify(map, null, 2)}
+  await mkdir2(dirname2(path), { recursive: true, mode: 448 });
+  const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile2(temp, `${JSON.stringify(map, null, 2)}
 `, { mode: 384 });
+  await rename(temp, path);
 }
 function resolveSources(map, repo, cwd, home, remote = null) {
   const entry = prefixEntry(map, cwd, home) ?? (remote === null ? void 0 : map?.paths.find((p) => p.remote === remote));
@@ -7439,7 +7511,7 @@ var isSource = (value) => {
   return typeof corpus === "string" && SLUG.test(corpus) && (tenant === null || typeof tenant === "string" && SLUG.test(tenant));
 };
 async function readProjectMap(home) {
-  const raw = await readFile2(projectMapPath(home), "utf8").catch(() => null);
+  const raw = await readFile3(projectMapPath(home), "utf8").catch(() => null);
   if (raw === null) return null;
   try {
     const value = JSON.parse(raw);
@@ -7450,8 +7522,8 @@ async function readProjectMap(home) {
     if (env !== "qa" && env !== "prod" || !Array.isArray(fallback) || !fallback.every(isSource) || !Array.isArray(paths)) return null;
     const field2 = (p, key) => typeof p === "object" && p !== null ? Reflect.get(p, key) : null;
     const entries = paths.map((p) => ({ prefix: field2(p, "prefix"), sources: field2(p, "sources"), capture: field2(p, "capture") ?? void 0, remote: field2(p, "remote") ?? void 0 }));
-    if (!entries.every((p) => typeof p.prefix === "string" && Array.isArray(p.sources) && p.sources.every(isSource) && (p.capture === void 0 || isSource(p.capture)) && (p.remote === void 0 || typeof p.remote === "string"))) return null;
-    return { env, default: fallback, paths: entries.map(({ remote, ...p }) => remote === void 0 ? p : { ...p, remote }) };
+    if (!entries.every((p) => typeof p.prefix === "string" && Array.isArray(p.sources) && p.sources.every(isSource) && (p.capture === void 0 || isSource(p.capture)))) return null;
+    return { env, default: fallback, paths: entries.map(({ remote, ...p }) => typeof remote === "string" && remote.length <= 300 && REMOTE.test(remote) ? { ...p, remote } : p) };
   } catch {
     return null;
   }
@@ -7461,19 +7533,19 @@ function defaultCapture(sources, personal) {
 }
 
 // src/install.ts
-import { cp, mkdir as mkdir4, readdir as readdir2, readFile as readFile4, rm as rm3, writeFile as writeFile4 } from "node:fs/promises";
-import { join as join4 } from "node:path";
+import { cp, mkdir as mkdir4, readdir as readdir2, readFile as readFile5, rm as rm3, writeFile as writeFile4 } from "node:fs/promises";
+import { join as join5 } from "node:path";
 
 // src/stopHook.ts
-import { mkdir as mkdir3, readdir, readFile as readFile3, rm as rm2, stat, writeFile as writeFile3 } from "node:fs/promises";
-import { join as join3 } from "node:path";
+import { mkdir as mkdir3, readdir, readFile as readFile4, rm as rm2, stat as stat2, writeFile as writeFile3 } from "node:fs/promises";
+import { join as join4 } from "node:path";
 var CAPTURE_REMINDER = "Antes de cerrar, eval\xFAa con el criterio de `tarvik-capture` si este trabajo dej\xF3 algo que valga recordar (un bug con causa no obvia, una decisi\xF3n con alternativas, una configuraci\xF3n dif\xEDcil de encontrar). Si s\xED, capt\xFAralo; si no, termina sin mencionarlo.";
 var MIN_TOOL_CALLS = 8;
 var SEGMENT_TOOL_CALLS = 40;
 var MARKER_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
 var SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 var field = (value, key) => typeof value === "object" && value !== null ? Reflect.get(value, key) : void 0;
-var remindersDir = (home) => join3(configDir(home), "reminders");
+var remindersDir = (home) => join4(configDir(home), "reminders");
 var isProposal = (name) => typeof name === "string" && name.endsWith("tarvik_propose");
 async function runStopHook(input, io) {
   try {
@@ -7481,10 +7553,10 @@ async function runStopHook(input, io) {
     const sessionId = field(input, "session_id");
     const transcript = field(input, "transcript_path");
     if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId) || typeof transcript !== "string") return "";
-    const lines = (await readFile3(transcript, "utf8")).split("\n");
+    const lines = (await readFile4(transcript, "utf8")).split("\n");
     const turn = lastTurn(lines);
     if (turn.toolCalls < MIN_TOOL_CALLS || turn.proposed) return "";
-    const marker = join3(remindersDir(io.homeDir), sessionId);
+    const marker = join4(remindersDir(io.homeDir), sessionId);
     const reminded = await readMarker(marker);
     const session = sessionCalls(lines);
     if (reminded !== null) {
@@ -7502,7 +7574,7 @@ async function runStopHook(input, io) {
 async function readMarker(path) {
   let text;
   try {
-    text = await readFile3(path, "utf8");
+    text = await readFile4(path, "utf8");
   } catch {
     return null;
   }
@@ -7565,8 +7637,8 @@ function isPrompt(content) {
 async function pruneMarkers(io) {
   const dir = remindersDir(io.homeDir);
   for (const name of await readdir(dir)) {
-    const path = join3(dir, name);
-    const { mtimeMs } = await stat(path);
+    const path = join4(dir, name);
+    const { mtimeMs } = await stat2(path);
     if (io.now().getTime() - mtimeMs > MARKER_TTL_MS) await rm2(path, { force: true });
   }
 }
@@ -7650,19 +7722,19 @@ var HARNESSES = ["codex", "opencode"];
 var HOOK_COMMAND = /^tarvik hook /;
 async function readJson(path) {
   try {
-    return JSON.parse(await readFile4(path, "utf8"));
+    return JSON.parse(await readFile5(path, "utf8"));
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
     throw new Error(`No pude leer ${path}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 async function installSkills(io) {
-  const target = join4(io.homeDir, ".agents", "skills");
+  const target = join5(io.homeDir, ".agents", "skills");
   await mkdir4(target, { recursive: true });
   const names = (await readdir2(io.skillsDir, { withFileTypes: true })).filter((d) => d.isDirectory() && d.name.startsWith("tarvik-")).map((d) => d.name).sort();
   for (const name of names) {
-    await rm3(join4(target, name), { recursive: true, force: true });
-    await cp(join4(io.skillsDir, name), join4(target, name), { recursive: true });
+    await rm3(join5(target, name), { recursive: true, force: true });
+    await cp(join5(io.skillsDir, name), join5(target, name), { recursive: true });
   }
   return names;
 }
@@ -7677,8 +7749,8 @@ function withTarvikHooks(file, wanted) {
   return { ...base, hooks };
 }
 async function installCodex(io) {
-  const codexHome = io.env["CODEX_HOME"] ?? join4(io.homeDir, ".codex");
-  const path = join4(codexHome, "hooks.json");
+  const codexHome = io.env["CODEX_HOME"] ?? join5(io.homeDir, ".codex");
+  const path = join5(codexHome, "hooks.json");
   const merged = withTarvikHooks(await readJson(path), {
     SessionStart: { matcher: "startup|resume|clear|compact", hooks: [{ type: "command", command: "tarvik hook session-start", timeout: 10 }] },
     Stop: { hooks: [{ type: "command", command: "tarvik hook stop", timeout: 5 }] }
@@ -7695,13 +7767,13 @@ async function installCodex(io) {
   return steps;
 }
 async function installOpencode(io) {
-  const dir = join4(io.homeDir, ".config", "opencode");
-  const plugin = join4(dir, "plugins", "tarvik", "index.js");
-  await mkdir4(join4(dir, "plugins", "tarvik"), { recursive: true });
+  const dir = join5(io.homeDir, ".config", "opencode");
+  const plugin = join5(dir, "plugins", "tarvik", "index.js");
+  await mkdir4(join5(dir, "plugins", "tarvik"), { recursive: true });
   await writeFile4(plugin, OPENCODE_PLUGIN);
   io.print(`Plugin de contexto y recordatorio de captura en ${plugin}.`);
   const steps = [];
-  const configs = await Promise.all(["opencode.jsonc", "opencode.json"].map((f) => readFile4(join4(dir, f), "utf8").catch(() => "")));
+  const configs = await Promise.all(["opencode.jsonc", "opencode.json"].map((f) => readFile5(join5(dir, f), "utf8").catch(() => "")));
   if (configs.some((text) => /"tarvik"\s*:/.test(text))) {
     io.print("OpenCode ya tiene un MCP llamado `tarvik`: lo dejo como est\xE1.");
   } else {
@@ -7717,7 +7789,7 @@ async function installOpencode(io) {
 }
 async function install(io, harness) {
   const skills = await installSkills(io);
-  io.print(`Skills en ${join4(io.homeDir, ".agents", "skills")}: ${skills.join(", ")}.`);
+  io.print(`Skills en ${join5(io.homeDir, ".agents", "skills")}: ${skills.join(", ")}.`);
   const steps = harness === "codex" ? await installCodex(io) : await installOpencode(io);
   if (!await io.loggedIn()) steps.unshift("Inicia sesi\xF3n: `tarvik login`.");
   io.print("");
@@ -8032,7 +8104,7 @@ async function exportCommand(io, args) {
 }
 
 // src/commands/importKb.ts
-import { readFile as readFile6 } from "node:fs/promises";
+import { readFile as readFile7 } from "node:fs/promises";
 
 // src/kb/mapping.ts
 var TYPE_BY_KB = { gotcha: "mistake", pattern: "pattern", tool: "playbook", decision: "decision" };
@@ -8079,20 +8151,20 @@ function mapVault(notes, map) {
 
 // src/kb/vault.ts
 var import_yaml = __toESM(require_dist(), 1);
-import { readdir as readdir3, readFile as readFile5 } from "node:fs/promises";
-import { join as join5, relative } from "node:path";
+import { readdir as readdir3, readFile as readFile6 } from "node:fs/promises";
+import { join as join6, relative } from "node:path";
 var FRONT_MATTER = /^---\n([\s\S]*?)\n---\n?/;
 var SKIPPED_DIRS = /* @__PURE__ */ new Set(["_templates", "_inbox", "_sources"]);
 var SKIPPED_ROOT_FILES = /* @__PURE__ */ new Set(["index.md", "dashboard.md"]);
 var KNOWLEDGE_IN_SYSTEM = "_system/rules";
 async function readVault(root) {
   const paths = (await walk(root, root)).sort();
-  return Promise.all(paths.map(async (path) => parseNote(path, await readFile5(join5(root, path), "utf8"))));
+  return Promise.all(paths.map(async (path) => parseNote(path, await readFile6(join6(root, path), "utf8"))));
 }
 async function walk(root, dir) {
   const entries = await readdir3(dir, { withFileTypes: true });
   const nested = await Promise.all(entries.map(async (entry) => {
-    const full = join5(dir, entry.name);
+    const full = join6(dir, entry.name);
     const path = relative(root, full);
     if (entry.isDirectory()) return isKnowledgeDir(path, entry.name) ? walk(root, full) : [];
     return entry.name.endsWith(".md") && !SKIPPED_ROOT_FILES.has(path) && isKnowledgeFile(path) ? [path] : [];
@@ -8127,7 +8199,7 @@ async function importCommand(io, args) {
     io.print("Uso: tarvik import <carpeta> --tenant <t> --map <map.json> --authority <texto> [--dry-run|--verify]");
     return 2;
   }
-  const map = JSON.parse(await readFile6(mapPath, "utf8"));
+  const map = JSON.parse(await readFile7(mapPath, "utf8"));
   const notes = mapVault(await readVault(dir), map);
   const dryRun = args.switches.includes("dry-run") || args.switches.includes("verify");
   const size = Number(args.flags["batch"] ?? DEFAULT_BATCH);
@@ -8185,74 +8257,8 @@ async function sendLinks(io, args, tenant, importId, notes, skipped) {
 // src/commands/project.ts
 import { resolve as resolve2 } from "node:path";
 
-// src/gitRemote.ts
-import { readFile as readFile7, stat as stat2 } from "node:fs/promises";
-import { dirname as dirname2, isAbsolute, join as join6, resolve } from "node:path";
-var REMOTE = /^[a-z0-9.-]+\/[a-z0-9._~/-]+$/;
-function normalizeRemote(url) {
-  const value = url.trim();
-  let host;
-  let path;
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
-    try {
-      const parsed = new URL(value);
-      host = parsed.hostname;
-      path = parsed.pathname;
-    } catch {
-      return null;
-    }
-  } else {
-    const scp = /^(?:[^@/\s]+@)?([^:/\s]+):(?!\/)(.+)$/.exec(value);
-    if (scp === null) return null;
-    host = scp[1] ?? "";
-    path = scp[2] ?? "";
-  }
-  const key = `${host}/${path.replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "")}`.toLowerCase();
-  return key.length <= 300 && REMOTE.test(key) ? key : null;
-}
-async function configDirOf(dotGit) {
-  const info = await stat2(dotGit).catch(() => null);
-  if (info === null) return null;
-  let gitDir = dotGit;
-  if (info.isFile()) {
-    const pointer = /^gitdir:\s*(.+)$/m.exec(await readFile7(dotGit, "utf8").catch(() => ""))?.[1]?.trim();
-    if (pointer === void 0) return null;
-    gitDir = isAbsolute(pointer) ? pointer : resolve(dirname2(dotGit), pointer);
-  }
-  const common = (await readFile7(join6(gitDir, "commondir"), "utf8").catch(() => null))?.trim();
-  return common === void 0 || common === "" ? gitDir : resolve(gitDir, common);
-}
-function remoteUrl(config) {
-  const urls = [];
-  let current = null;
-  for (const line of config.split(/\r?\n/)) {
-    const section = /^\s*\[remote\s+"([^"]+)"\]\s*$/.exec(line);
-    if (section !== null) {
-      current = section[1] ?? null;
-      continue;
-    }
-    if (/^\s*\[/.test(line)) {
-      current = null;
-      continue;
-    }
-    const url = /^\s*url\s*=\s*(.+?)\s*$/.exec(line)?.[1];
-    if (current !== null && url !== void 0 && !urls.some((u) => u.name === current)) urls.push({ name: current, url });
-  }
-  return (urls.find((u) => u.name === "origin") ?? urls[0])?.url ?? null;
-}
-async function findGitRemote(cwd) {
-  for (let dir = cwd; ; dir = dirname2(dir)) {
-    const gitDir = await configDirOf(join6(dir, ".git"));
-    if (gitDir !== null) {
-      const url = remoteUrl(await readFile7(join6(gitDir, "config"), "utf8").catch(() => ""));
-      return url === null ? null : normalizeRemote(url);
-    }
-    if (dirname2(dir) === dir) return null;
-  }
-}
-
 // src/hook.ts
-import { access, mkdir as mkdir6, readFile as readFile9, rename, writeFile as writeFile7 } from "node:fs/promises";
+import { access, mkdir as mkdir6, readFile as readFile9, rename as rename2, writeFile as writeFile7 } from "node:fs/promises";
 import { dirname as dirname4, join as join8 } from "node:path";
 
 // src/render.ts
@@ -8340,6 +8346,9 @@ async function saveState(home, env, state) {
   await mkdir5(dirname3(path), { recursive: true, mode: 448 });
   await writeFile6(path, `${JSON.stringify(state)}
 `, { mode: 384 });
+}
+async function hasSyncedMap(home, env) {
+  return await readEtag(home, env) !== null;
 }
 var DAY_MS = 864e5;
 async function shouldPullMissingMap(home, env, now) {
@@ -8480,7 +8489,7 @@ async function writeCache(home, env, source, pkg) {
   try {
     await mkdir6(dirname4(path), { recursive: true, mode: 448 });
     await writeFile7(temporary, JSON.stringify(pkg), { mode: 384 });
-    await rename(temporary, path);
+    await rename2(temporary, path);
   } catch {
   }
 }
@@ -8512,6 +8521,11 @@ async function blockFor(io, env, source, timed, stale) {
   return { text: renderPackage(cached, note), pkg: cached };
 }
 var output = (context) => ({ stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }), exitCode: 0 });
+async function fillRemote(io, timed, map, gitRepo) {
+  const filled = withRemoteFilled(map, io.cwd, io.homeDir, gitRepo);
+  if (filled === null || !await hasSyncedMap(io.homeDir, filled.env)) return;
+  if (await pushProjectMap({ ...io, fetch: timed }, filled.env, filled) === "saved") await saveProjectMap(io.homeDir, filled);
+}
 async function runSessionStartHook(io) {
   const repo = await findConfig(io.cwd);
   if (repo === INVALID) return output("Tarvik: el corpus de .claude/tarvik.json no es v\xE1lido.");
@@ -8521,10 +8535,9 @@ async function runSessionStartHook(io) {
   if (map === null && await readCredentials(io.homeDir, "prod") !== null && await shouldPullMissingMap(io.homeDir, "prod", io.now()) && await pullProjectMap({ ...io, fetch: timed }, "prod") === "pulled") {
     map = await readProjectMap(io.homeDir);
   }
-  const remote = await findGitRemote(io.cwd);
-  const resolved = resolveSources(map, repo, io.cwd, io.homeDir, remote);
-  const filled = map === null || remote === null ? null : withRemoteFilled(map, io.cwd, io.homeDir, remote);
-  const fill = filled === null ? Promise.resolve() : saveProjectMap(io.homeDir, filled).then(() => pushProjectMap({ ...io, fetch: timed }, filled.env, filled)).then(() => void 0, () => void 0);
+  const gitRepo = await findGitRepo(io.cwd);
+  const resolved = resolveSources(map, repo, io.cwd, io.homeDir, gitRepo?.remote ?? null);
+  const fill = map === null || gitRepo === null ? Promise.resolve() : fillRemote(io, timed, map, gitRepo).catch(() => void 0);
   if (resolved.sources.length === 0) {
     await fill;
     return { stdout: "", exitCode: 0 };
@@ -8623,8 +8636,11 @@ async function projectCommand(io, action, args) {
   const previous = map.paths.find((p) => p.prefix === prefix)?.capture;
   const keptCapture = capture ?? previous;
   const folder = resolve2(io.cwd, (args.flags["path"] ?? io.cwd).replace(/^~(?=\/|$)/, io.homeDir));
-  const remote = await findGitRemote(folder) ?? map.paths.find((p) => p.prefix === prefix)?.remote;
-  await saveAndPush(io, args.env, { ...map, paths: [...others, { prefix, sources: [{ tenant, corpus }, ...existing.filter((s) => !(s.tenant === tenant && s.corpus === corpus))], ...keptCapture === void 0 ? {} : { capture: keptCapture }, ...remote === void 0 ? {} : { remote } }] });
+  const gitRepo = await findGitRepo(folder);
+  const remote = gitRepo !== null && gitRepo.root === folder && gitRepo.remote !== null ? gitRepo.remote : void 0;
+  const updated = { prefix, sources: [{ tenant, corpus }, ...existing.filter((s) => !(s.tenant === tenant && s.corpus === corpus))], ...keptCapture === void 0 ? {} : { capture: keptCapture }, ...remote === void 0 ? {} : { remote } };
+  const at = map.paths.findIndex((p) => p.prefix === prefix);
+  await saveAndPush(io, args.env, { ...map, paths: at === -1 ? [...map.paths, updated] : map.paths.map((p, n) => n === at ? updated : p) });
   return 0;
 }
 function parseSource(value) {
