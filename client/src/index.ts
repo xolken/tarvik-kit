@@ -15,7 +15,7 @@ import { refreshCaches, runSessionStartHook } from './hook.js';
 import { runStopHook } from './stopHook.js';
 import { BASE_URLS, freshAccessToken, login, logout, type ClientIo } from './login.js';
 import { runMcpBridge } from './mcpBridge.js';
-import { forgetAccountLocale, readAccountLocale, refreshAccountLocale } from './accountLocale.js';
+import { accountLocale, forgetAccountLocale, refreshAccountLocale } from './accountLocale.js';
 import { chooseLocale, setLocale, t } from './i18n/index.js';
 import { install } from './install.js';
 import { spawn as spawnChild } from 'node:child_process';
@@ -85,8 +85,7 @@ function runCommand(command: GenericCommand, args: CommandArgs): Promise<number>
 
 /** RES-111: only local files, so no command waits for its language. A session in the other environment is the same person. */
 async function useTheirLanguage(env: Env): Promise<void> {
-  const account = (await readAccountLocale(homedir(), env)) ?? (await readAccountLocale(homedir(), env === 'prod' ? 'qa' : 'prod')) ?? null;
-  setLocale(chooseLocale(process.env, account, () => Intl.DateTimeFormat().resolvedOptions().locale));
+  setLocale(chooseLocale(process.env, await accountLocale(homedir(), env), () => Intl.DateTimeFormat().resolvedOptions().locale));
 }
 
 async function main(): Promise<number> {
@@ -96,7 +95,7 @@ async function main(): Promise<number> {
   const io = realIo(args.env);
   if (args.command === 'login') {
     const opened = async (): Promise<void> => {
-      await refreshAccountLocale({ homeDir: homedir(), fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(HOOK_TIMEOUT_MS) }), now: () => new Date() }, args.env);
+      await refreshAccountLocale({ homeDir: homedir(), fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(HOOK_TIMEOUT_MS) }), now: () => new Date() }, args.env, true);
       await useTheirLanguage(args.env);
     };
     const result = await login(args.env, { ...io, opened });

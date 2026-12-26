@@ -1,8 +1,8 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { readAccountLocale, refreshAccountLocale } from '../accountLocale.js';
+import { accountLocale, accountLocaleIsDue, readAccountLocale, refreshAccountLocale } from '../accountLocale.js';
 import { parseArgs } from '../args.js';
 import { saveCredentials } from '../credentials.js';
 import { formatMoment } from '../render.js';
@@ -34,20 +34,46 @@ describe('the language of the kit (RES-111)', () => {
     await saveCredentials(dir, 'prod', { accessToken: 'tok', refreshToken: 'r', expiresAt: '2026-12-26T16:00:00.000Z', savedAt: now.toISOString() });
     return { dir, io: (answer: () => Response) => ({ homeDir: dir, now: () => now, fetch: async (url: string) => { expect(url).toBe('https://api.tarvik.co/v1/me/locale'); return answer(); } }) };
   }
-  it('keeps the language of the account, and keeps the one it had when Tarvik does not answer', async () => {
+  const kept = async (dir: string) => (await readAccountLocale(dir, 'prod'))?.locale;
+  it('keeps the language of the account, and the one it had when Tarvik does not answer', async () => {
     const { dir, io } = await home();
     expect(await readAccountLocale(dir, 'prod')).toBeUndefined();
-    expect(await refreshAccountLocale(io(() => Response.json({ locale: 'pt' })), 'prod')).toBe('pt');
-    expect(await refreshAccountLocale(io(() => { throw new Error('down'); }), 'prod')).toBe('pt');
-    expect(await refreshAccountLocale(io(() => new Response('', { status: 503 })), 'prod')).toBe('pt');
-    expect(await readAccountLocale(dir, 'prod')).toBe('pt');
-  });
-  it('an account without one, or a server without the route, leaves the system to decide', async () => {
-    const { dir, io } = await home();
+    for (const answer of [() => Response.json({ locale: 'pt' }), () => { throw new Error('down'); }, () => new Response('', { status: 503 }), () => new Response('', { status: 404 })]) {
+      await refreshAccountLocale(io(answer), 'prod');
+      expect(await kept(dir)).toBe('pt');
+    }
     await refreshAccountLocale(io(() => Response.json({ locale: 'fr' })), 'prod');
-    expect(await readAccountLocale(dir, 'prod')).toBeNull();
-    await refreshAccountLocale(io(() => new Response('', { status: 404 })), 'prod');
-    expect(await readAccountLocale(dir, 'prod')).toBeNull();
+    expect(await kept(dir)).toBeNull();
+  });
+  it('someone who signs in does not get the language of the person before', async () => {
+    const { dir, io } = await home();
+    await refreshAccountLocale(io(() => Response.json({ locale: 'pt' })), 'prod');
+    await refreshAccountLocale(io(() => new Response('', { status: 503 })), 'prod', true);
+    expect(await kept(dir)).toBeNull();
+  });
+  it('a session from before the languages stays in Spanish until Tarvik is asked; without a session, the system decides', async () => {
+    const { dir, io } = await home();
+    expect(await accountLocale(dir, 'prod')).toBe('es');
+    await refreshAccountLocale(io(() => new Response('', { status: 503 })), 'prod');
+    expect(await accountLocale(dir, 'prod')).toBe('es');
+    expect(await accountLocale(await mkdtemp(join(tmpdir(), 'tarvik-locale-')), 'prod')).toBeNull();
+  });
+  it('an account without a language does not take the one of the other environment', async () => {
+    const { dir, io } = await home();
+    await refreshAccountLocale(io(() => Response.json({ locale: 'pt' })), 'prod');
+    expect(await accountLocale(dir, 'qa')).toBe('pt'); // never asked there: the same person
+    await refreshAccountLocale(io(() => Response.json({ locale: null })), 'prod');
+    await writeFile(join(dir, '.config', 'tarvik', 'locale.qa.json'), JSON.stringify({ locale: 'pt', checkedAt: '2026-12-26T15:00:00.000Z' }));
+    expect(await accountLocale(dir, 'prod')).toBeNull();
+  });
+  it('is asked once a day, also after a refusal, and never without a session', async () => {
+    const { dir, io } = await home();
+    const at = (iso: string) => accountLocaleIsDue(dir, 'prod', new Date(iso));
+    expect(await at('2026-12-26T15:00:00.000Z')).toBe(true);
+    await refreshAccountLocale(io(() => new Response('', { status: 401 })), 'prod');
+    expect(await at('2026-12-27T14:00:00.000Z')).toBe(false);
+    expect(await at('2026-12-27T16:00:00.000Z')).toBe(true);
+    expect(await accountLocaleIsDue(await mkdtemp(join(tmpdir(), 'tarvik-locale-')), 'prod', new Date())).toBe(false);
   });
 
   /** Every text of a catalog; the functions are called with values nobody would write in Spanish. */

@@ -8724,33 +8724,48 @@ ${fence}`;
 // src/accountLocale.ts
 import { mkdir as mkdir5, readFile as readFile8, rm as rm4, writeFile as writeFile6 } from "node:fs/promises";
 import { join as join7 } from "node:path";
+var DAY_MS = 864e5;
 var path = (home, env) => join7(configDir(home), `locale.${env}.json`);
 async function readAccountLocale(home, env) {
   try {
     const value = JSON.parse(await readFile8(path(home, env), "utf8"));
-    const stored = typeof value === "object" && value !== null ? Reflect.get(value, "locale") : void 0;
-    return isLocale(stored) ? stored : null;
+    if (typeof value !== "object" || value === null || typeof value.checkedAt !== "string" || Number.isNaN(Date.parse(value.checkedAt))) return void 0;
+    return { locale: isLocale(value.locale) ? value.locale : null, checkedAt: value.checkedAt };
   } catch {
     return void 0;
   }
 }
-var forgetAccountLocale = (home, env) => rm4(path(home, env), { force: true });
-async function refreshAccountLocale(io, env) {
-  const before = await readAccountLocale(io.homeDir, env) ?? null;
-  try {
-    const token = await freshAccessToken(env, { fetch: io.fetch, now: io.now, load: () => readCredentials(io.homeDir, env), save: (c) => saveCredentials(io.homeDir, env, c) });
-    if (!token.ok) return before;
-    const res = await io.fetch(`${BASE_URLS[env].api}/v1/me/locale`, { headers: { authorization: `Bearer ${token.token}` } });
-    if (!res.ok && res.status !== 404) return before;
-    const answer = res.ok ? await res.json() : null;
-    const found = typeof answer === "object" && answer !== null ? Reflect.get(answer, "locale") : null;
-    const locale2 = isLocale(found) ? found : null;
-    await mkdir5(configDir(io.homeDir), { recursive: true, mode: 448 });
-    await writeFile6(path(io.homeDir, env), `${JSON.stringify({ locale: locale2 })}
+async function write(home, env, kept) {
+  await mkdir5(configDir(home), { recursive: true, mode: 448 });
+  await writeFile6(path(home, env), `${JSON.stringify(kept)}
 `, { mode: 384 });
-    return locale2;
+}
+async function accountLocale(home, env) {
+  const other = env === "prod" ? "qa" : "prod";
+  const known = await readAccountLocale(home, env) ?? await readAccountLocale(home, other);
+  if (known !== void 0) return known.locale;
+  return await readCredentials(home, env) !== null || await readCredentials(home, other) !== null ? "es" : null;
+}
+async function accountLocaleIsDue(home, env, now) {
+  if (await readCredentials(home, env) === null) return false;
+  const kept = await readAccountLocale(home, env);
+  return kept === void 0 || Math.abs(now.getTime() - Date.parse(kept.checkedAt)) > DAY_MS;
+}
+var forgetAccountLocale = (home, env) => rm4(path(home, env), { force: true });
+async function ask(io, env) {
+  const token = await freshAccessToken(env, { fetch: io.fetch, now: io.now, load: () => readCredentials(io.homeDir, env), save: (c) => saveCredentials(io.homeDir, env, c) });
+  if (!token.ok) return void 0;
+  const res = await io.fetch(`${BASE_URLS[env].api}/v1/me/locale`, { headers: { authorization: `Bearer ${token.token}` } });
+  if (!res.ok) return void 0;
+  const answer = await res.json();
+  return isLocale(answer?.locale) ? answer.locale : null;
+}
+async function refreshAccountLocale(io, env, signedIn = false) {
+  try {
+    const before = signedIn ? null : await accountLocale(io.homeDir, env);
+    const answer = await ask(io, env).catch(() => void 0);
+    await write(io.homeDir, env, { locale: answer === void 0 ? before : answer, checkedAt: io.now().toISOString() });
   } catch {
-    return before;
   }
 }
 
@@ -8780,12 +8795,12 @@ async function saveState(home, env, state) {
 async function hasSyncedMap(home, env) {
   return await readEtag(home, env) !== null;
 }
-var DAY_MS = 864e5;
+var DAY_MS2 = 864e5;
 async function shouldPullMissingMap(home, env, now) {
   try {
     const value = JSON.parse(await readFile9(statePath(home, env), "utf8"));
     const checkedAt = typeof value === "object" && value !== null ? Reflect.get(value, "checkedAt") : null;
-    return typeof checkedAt !== "string" || now.getTime() - new Date(checkedAt).getTime() > DAY_MS;
+    return typeof checkedAt !== "string" || now.getTime() - new Date(checkedAt).getTime() > DAY_MS2;
   } catch {
     return true;
   }
@@ -8972,7 +8987,7 @@ async function runSessionStartHook(io) {
   }
   const stale = [];
   const [blocks] = await Promise.all([Promise.all(resolved.sources.map((s3) => blockFor(io, resolved.env, s3, timed, stale))), fill]);
-  if (stale.length > 0 || await readAccountLocale(io.homeDir, resolved.env) === void 0) io.refreshLater?.(resolved.env, stale);
+  if (stale.length > 0 || await accountLocaleIsDue(io.homeDir, resolved.env, io.now())) io.refreshLater?.(resolved.env, stale);
   const tenants = new Set(resolved.sources.map((s3) => s3.tenant));
   const warnings = blocks.some((b) => b.pkg?.degraded.includes("rules_over_budget") === true) ? [t().start.overBudget] : [];
   const header = [
@@ -9321,8 +9336,7 @@ function runCommand(command, args) {
   }
 }
 async function useTheirLanguage(env) {
-  const account = await readAccountLocale(homedir(), env) ?? await readAccountLocale(homedir(), env === "prod" ? "qa" : "prod") ?? null;
-  setLocale(chooseLocale(process.env, account, () => Intl.DateTimeFormat().resolvedOptions().locale));
+  setLocale(chooseLocale(process.env, await accountLocale(homedir(), env), () => Intl.DateTimeFormat().resolvedOptions().locale));
 }
 async function main() {
   await useTheirLanguage(process.argv.includes("qa") ? "qa" : "prod");
@@ -9335,7 +9349,7 @@ async function main() {
   const io = realIo(args.env);
   if (args.command === "login") {
     const opened = async () => {
-      await refreshAccountLocale({ homeDir: homedir(), fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(HOOK_TIMEOUT_MS) }), now: () => /* @__PURE__ */ new Date() }, args.env);
+      await refreshAccountLocale({ homeDir: homedir(), fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(HOOK_TIMEOUT_MS) }), now: () => /* @__PURE__ */ new Date() }, args.env, true);
       await useTheirLanguage(args.env);
     };
     const result = await login(args.env, { ...io, opened });

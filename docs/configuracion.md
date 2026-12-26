@@ -136,7 +136,7 @@ El comando `tarvik`, los avisos del arranque y el recordatorio de captura salen 
 3. El idioma de tu sistema (`LC_ALL`, `LC_MESSAGES`, `LANG`).
 4. Inglés.
 
-Las reglas y las notas llegan en el idioma en que se escribieron. Los comandos, sus opciones y la salida de `--json` no cambian. En OpenCode, el recordatorio queda en el idioma que tenías al instalar: repite `tarvik install opencode` para cambiarlo.
+Las reglas y las notas llegan en el idioma en que se escribieron. Los comandos, sus opciones y los campos de `--json` no cambian; de un error en `--json`, solo su `message` sale en tu idioma. En OpenCode, el recordatorio queda en el idioma que tenías al instalar: repite `tarvik install opencode` para cambiarlo.
 
 ## Archivos locales
 

@@ -6,7 +6,7 @@ import { BASE_URLS, freshAccessToken } from './login.js';
 import { formatMoment, renderPackage } from './render.js';
 import { findGitRepo } from './gitRemote.js';
 import { readProjectMap, resolveSources, saveProjectMap, SLUG, withRemoteFilled, type ProjectMap, type RepoConfig, type Source } from './projects.js';
-import { readAccountLocale, refreshAccountLocale } from './accountLocale.js';
+import { accountLocaleIsDue, refreshAccountLocale } from './accountLocale.js';
 import { t } from './i18n/index.js';
 import { hasSyncedMap, pullProjectMap, pushProjectMap, shouldPullMissingMap } from './projectSync.js';
 import { describeRejection, isSessionRefusal, parseRejection } from './commands/io.js';
@@ -189,8 +189,8 @@ export async function runSessionStartHook(io: HookIo): Promise<{ stdout: string;
   if (resolved.sources.length === 0) { await fill; return { stdout: '', exitCode: 0 }; }
   const stale: Source[] = [];
   const [blocks] = await Promise.all([Promise.all(resolved.sources.map((s) => blockFor(io, resolved.env, s, timed, stale))), fill]);
-  // The language of the account is asked in the background too, so the first start after an update already learns it.
-  if (stale.length > 0 || (await readAccountLocale(io.homeDir, resolved.env)) === undefined) io.refreshLater?.(resolved.env, stale);
+  // The language of the account is asked in the background too, even when no copy needs it.
+  if (stale.length > 0 || (await accountLocaleIsDue(io.homeDir, resolved.env, io.now()))) io.refreshLater?.(resolved.env, stale);
   const tenants = new Set(resolved.sources.map((s) => s.tenant));
   const warnings = blocks.some((b) => b.pkg?.degraded.includes('rules_over_budget') === true) ? [t().start.overBudget] : [];
   const header = [

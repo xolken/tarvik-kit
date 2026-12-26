@@ -6,39 +6,61 @@ import { BASE_URLS, freshAccessToken } from './login.js';
 
 /**
  * RES-111: the language the person has in the app, kept on this computer so a start never waits for it. Asked when signing in and in
- * the background refresh. `null` in the file: the account has none, or the server does not have the route yet.
+ * the background refresh, at most once a day by itself. A null language: the account has none.
  */
+export type AccountLocale = { locale: Locale | null; checkedAt: string };
+const DAY_MS = 86_400_000;
 const path = (home: string, env: Env): string => join(configDir(home), `locale.${env}.json`);
 
 /** `undefined` when it was never asked. */
-export async function readAccountLocale(home: string, env: Env): Promise<Locale | null | undefined> {
+export async function readAccountLocale(home: string, env: Env): Promise<AccountLocale | undefined> {
   try {
-    const value: unknown = JSON.parse(await readFile(path(home, env), 'utf8'));
-    const stored: unknown = typeof value === 'object' && value !== null ? Reflect.get(value, 'locale') : undefined;
-    return isLocale(stored) ? stored : null;
+    const value = JSON.parse(await readFile(path(home, env), 'utf8')) as Partial<Record<keyof AccountLocale, unknown>> | null;
+    if (typeof value !== 'object' || value === null || typeof value.checkedAt !== 'string' || Number.isNaN(Date.parse(value.checkedAt))) return undefined;
+    return { locale: isLocale(value.locale) ? value.locale : null, checkedAt: value.checkedAt };
   } catch {
     return undefined;
   }
 }
 
+async function write(home: string, env: Env, kept: AccountLocale): Promise<void> {
+  await mkdir(configDir(home), { recursive: true, mode: 0o700 });
+  await writeFile(path(home, env), `${JSON.stringify(kept)}\n`, { mode: 0o600 });
+}
+
+/** The language of whoever is signed in here. A session from before the languages (1.11 and earlier) spoke Spanish: it does until Tarvik is asked. */
+export async function accountLocale(home: string, env: Env): Promise<Locale | null> {
+  const other: Env = env === 'prod' ? 'qa' : 'prod';
+  const known = (await readAccountLocale(home, env)) ?? (await readAccountLocale(home, other));
+  if (known !== undefined) return known.locale;
+  return (await readCredentials(home, env)) !== null || (await readCredentials(home, other)) !== null ? 'es' : null;
+}
+
+/** Only with a session, and once a day whatever the answer was: a refused session is not tried again at every start. */
+export async function accountLocaleIsDue(home: string, env: Env, now: Date): Promise<boolean> {
+  if ((await readCredentials(home, env)) === null) return false;
+  const kept = await readAccountLocale(home, env);
+  return kept === undefined || Math.abs(now.getTime() - Date.parse(kept.checkedAt)) > DAY_MS;
+}
+
 export const forgetAccountLocale = (home: string, env: Env): Promise<void> => rm(path(home, env), { force: true });
 
 type LocaleIo = { homeDir: string; now: () => Date; fetch: (url: string, init?: RequestInit) => Promise<Response> };
-/** Never throws: without an answer, what this computer had stays. Returns the language now kept. */
-export async function refreshAccountLocale(io: LocaleIo, env: Env): Promise<Locale | null> {
-  const before = (await readAccountLocale(io.homeDir, env)) ?? null;
+/** What Tarvik says, or `undefined` without an answer. */
+async function ask(io: LocaleIo, env: Env): Promise<Locale | null | undefined> {
+  const token = await freshAccessToken(env, { fetch: io.fetch, now: io.now, load: () => readCredentials(io.homeDir, env), save: (c) => saveCredentials(io.homeDir, env, c) });
+  if (!token.ok) return undefined;
+  const res = await io.fetch(`${BASE_URLS[env].api}/v1/me/locale`, { headers: { authorization: `Bearer ${token.token}` } });
+  if (!res.ok) return undefined;
+  const answer = (await res.json()) as { locale?: unknown } | null;
+  return isLocale(answer?.locale) ? answer.locale : null;
+}
+
+/** Never throws: without an answer, what this computer had stays. `signedIn`: just now, maybe someone else, so nothing from before counts. */
+export async function refreshAccountLocale(io: LocaleIo, env: Env, signedIn = false): Promise<void> {
   try {
-    const token = await freshAccessToken(env, { fetch: io.fetch, now: io.now, load: () => readCredentials(io.homeDir, env), save: (c) => saveCredentials(io.homeDir, env, c) });
-    if (!token.ok) return before;
-    const res = await io.fetch(`${BASE_URLS[env].api}/v1/me/locale`, { headers: { authorization: `Bearer ${token.token}` } });
-    if (!res.ok && res.status !== 404) return before;
-    const answer: unknown = res.ok ? await res.json() : null;
-    const found: unknown = typeof answer === 'object' && answer !== null ? Reflect.get(answer, 'locale') : null;
-    const locale = isLocale(found) ? found : null;
-    await mkdir(configDir(io.homeDir), { recursive: true, mode: 0o700 });
-    await writeFile(path(io.homeDir, env), `${JSON.stringify({ locale })}\n`, { mode: 0o600 });
-    return locale;
-  } catch {
-    return before;
-  }
+    const before = signedIn ? null : await accountLocale(io.homeDir, env);
+    const answer = await ask(io, env).catch(() => undefined);
+    await write(io.homeDir, env, { locale: answer === undefined ? before : answer, checkedAt: io.now().toISOString() });
+  } catch { /* a language is never worth an error */ }
 }
