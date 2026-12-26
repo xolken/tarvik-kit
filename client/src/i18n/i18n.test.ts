@@ -38,12 +38,10 @@ describe('the language of the kit (RES-111)', () => {
   it('keeps the language of the account, and the one it had when Tarvik does not answer', async () => {
     const { dir, io } = await home();
     expect(await readAccountLocale(dir, 'prod')).toBeUndefined();
-    for (const answer of [() => Response.json({ locale: 'pt' }), () => { throw new Error('down'); }, () => new Response('', { status: 503 }), () => new Response('', { status: 404 })]) {
+    for (const answer of [() => Response.json({ locale: 'pt' }), () => { throw new Error('down'); }, () => new Response('', { status: 503 }), () => new Response('', { status: 404 }), () => Response.json({ locale: null }), () => Response.json({ locale: 'fr' })]) {
       await refreshAccountLocale(io(answer), 'prod');
       expect(await kept(dir)).toBe('pt');
     }
-    await refreshAccountLocale(io(() => Response.json({ locale: 'fr' })), 'prod');
-    expect(await kept(dir)).toBeNull();
   });
   it('someone who signs in does not get the language of the person before', async () => {
     const { dir, io } = await home();
@@ -54,15 +52,17 @@ describe('the language of the kit (RES-111)', () => {
   it('a session from before the languages stays in Spanish until Tarvik is asked; without a session, the system decides', async () => {
     const { dir, io } = await home();
     expect(await accountLocale(dir, 'prod')).toBe('es');
-    await refreshAccountLocale(io(() => new Response('', { status: 503 })), 'prod');
-    expect(await accountLocale(dir, 'prod')).toBe('es');
+    for (const answer of [() => new Response('', { status: 503 }), () => Response.json({ locale: null }), () => Response.json({ locale: null })]) {
+      await refreshAccountLocale(io(answer), 'prod');
+      expect(await accountLocale(dir, 'prod')).toBe('es');
+    }
     expect(await accountLocale(await mkdtemp(join(tmpdir(), 'tarvik-locale-')), 'prod')).toBeNull();
   });
   it('an account without a language does not take the one of the other environment', async () => {
     const { dir, io } = await home();
     await refreshAccountLocale(io(() => Response.json({ locale: 'pt' })), 'prod');
     expect(await accountLocale(dir, 'qa')).toBe('pt'); // never asked there: the same person
-    await refreshAccountLocale(io(() => Response.json({ locale: null })), 'prod');
+    await refreshAccountLocale(io(() => Response.json({ locale: null })), 'prod', true);
     await writeFile(join(dir, '.config', 'tarvik', 'locale.qa.json'), JSON.stringify({ locale: 'pt', checkedAt: '2026-12-26T15:00:00.000Z' }));
     expect(await accountLocale(dir, 'prod')).toBeNull();
   });

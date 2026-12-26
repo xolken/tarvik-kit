@@ -8754,17 +8754,18 @@ async function accountLocaleIsDue(home, env, now) {
 var forgetAccountLocale = (home, env) => rm4(path(home, env), { force: true });
 async function ask(io, env) {
   const token = await freshAccessToken(env, { fetch: io.fetch, now: io.now, load: () => readCredentials(io.homeDir, env), save: (c) => saveCredentials(io.homeDir, env, c) });
-  if (!token.ok) return void 0;
+  if (!token.ok) return null;
   const res = await io.fetch(`${BASE_URLS[env].api}/v1/me/locale`, { headers: { authorization: `Bearer ${token.token}` } });
-  if (!res.ok) return void 0;
+  if (!res.ok) return null;
   const answer = await res.json();
   return isLocale(answer?.locale) ? answer.locale : null;
 }
 async function refreshAccountLocale(io, env, signedIn = false) {
   try {
-    const before = signedIn ? null : await accountLocale(io.homeDir, env);
-    const answer = await ask(io, env).catch(() => void 0);
-    await write(io.homeDir, env, { locale: answer === void 0 ? before : answer, checkedAt: io.now().toISOString() });
+    const kept = await readAccountLocale(io.homeDir, env);
+    const before = signedIn ? null : kept === void 0 ? "es" : kept.locale;
+    const answer = await ask(io, env).catch(() => null);
+    await write(io.homeDir, env, { locale: answer ?? before, checkedAt: io.now().toISOString() });
   } catch {
   }
 }

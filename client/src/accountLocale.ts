@@ -6,7 +6,8 @@ import { BASE_URLS, freshAccessToken } from './login.js';
 
 /**
  * RES-111: the language the person has in the app, kept on this computer so a start never waits for it. Asked when signing in and in
- * the background refresh, at most once a day by itself. A null language: the account has none.
+ * the background refresh, at most once a day by itself. The app keeps the one of whoever opens it, so an account has none (null) only until
+ * the person opens the app for the first time since it has languages.
  */
 export type AccountLocale = { locale: Locale | null; checkedAt: string };
 const DAY_MS = 86_400_000;
@@ -46,21 +47,21 @@ export async function accountLocaleIsDue(home: string, env: Env, now: Date): Pro
 export const forgetAccountLocale = (home: string, env: Env): Promise<void> => rm(path(home, env), { force: true });
 
 type LocaleIo = { homeDir: string; now: () => Date; fetch: (url: string, init?: RequestInit) => Promise<Response> };
-/** What Tarvik says, or `undefined` without an answer. */
-async function ask(io: LocaleIo, env: Env): Promise<Locale | null | undefined> {
+async function ask(io: LocaleIo, env: Env): Promise<Locale | null> {
   const token = await freshAccessToken(env, { fetch: io.fetch, now: io.now, load: () => readCredentials(io.homeDir, env), save: (c) => saveCredentials(io.homeDir, env, c) });
-  if (!token.ok) return undefined;
+  if (!token.ok) return null;
   const res = await io.fetch(`${BASE_URLS[env].api}/v1/me/locale`, { headers: { authorization: `Bearer ${token.token}` } });
-  if (!res.ok) return undefined;
+  if (!res.ok) return null;
   const answer = (await res.json()) as { locale?: unknown } | null;
   return isLocale(answer?.locale) ? answer.locale : null;
 }
 
-/** Never throws: without an answer, what this computer had stays. `signedIn`: just now, maybe someone else, so nothing from before counts. */
+/** Never throws: without a language in the answer, what this computer had stays (a session from before the languages, Spanish). `signedIn`: just now, maybe someone else, so nothing from before counts. */
 export async function refreshAccountLocale(io: LocaleIo, env: Env, signedIn = false): Promise<void> {
   try {
-    const before = signedIn ? null : await accountLocale(io.homeDir, env);
-    const answer = await ask(io, env).catch(() => undefined);
-    await write(io.homeDir, env, { locale: answer === undefined ? before : answer, checkedAt: io.now().toISOString() });
+    const kept = await readAccountLocale(io.homeDir, env);
+    const before = signedIn ? null : kept === undefined ? 'es' : kept.locale;
+    const answer = await ask(io, env).catch(() => null);
+    await write(io.homeDir, env, { locale: answer ?? before, checkedAt: io.now().toISOString() });
   } catch { /* a language is never worth an error */ }
 }
