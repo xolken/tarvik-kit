@@ -1,12 +1,14 @@
 ---
 name: tarvik-promote
-description: Lleva un registro de un proyecto a un corpus ancestro, o comparte una nota personal con la organización. Úsala cuando la persona diga "esto sirve para otros proyectos", "hazlo global", "promueve esta nota", "súbelo a la empresa" o "compártelo con el equipo".
+description: Lleva un registro de un proyecto a un corpus ancestro, o comparte una nota personal con la organización (promotes or shares a Tarvik record; promove ou compartilha um registro). Úsala cuando la persona diga "esto sirve para otros proyectos", "hazlo global", "promueve esta nota", "súbelo a la empresa", "compártelo con el equipo"; "this is useful for other projects", "make it global", "promote this note", "share it with the team"; "isto serve para outros projetos", "torne global", "promova esta nota", "compartilhe com a equipe".
 when_to_use: Conocimiento, no reglas de comportamiento (para eso, tarvik-rule).
 ---
 
 # tarvik-promote
 
 Nunca escribes vigente: promover es proponer de nuevo en el destino, y lo decide una persona. Respeta las exclusiones de contenido de la organización y las tuyas (llegan como reglas en el paquete de arranque): nunca promuevas contenido excluido.
+
+**Idioma.** Responde en el idioma en que la persona te habla. Escribe el contenido que propones en ese mismo idioma, salvo que sus reglas o la persona pidan otro; no traduzcas lo que cita literalmente.
 
 ## Pasos
 

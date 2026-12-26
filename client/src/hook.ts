@@ -6,6 +6,8 @@ import { BASE_URLS, freshAccessToken } from './login.js';
 import { formatMoment, renderPackage } from './render.js';
 import { findGitRepo } from './gitRemote.js';
 import { readProjectMap, resolveSources, saveProjectMap, SLUG, withRemoteFilled, type ProjectMap, type RepoConfig, type Source } from './projects.js';
+import { accountLocaleIsDue, refreshAccountLocale } from './accountLocale.js';
+import { t } from './i18n/index.js';
 import { hasSyncedMap, pullProjectMap, pushProjectMap, shouldPullMissingMap } from './projectSync.js';
 import { describeRejection, isSessionRefusal, parseRejection } from './commands/io.js';
 
@@ -17,8 +19,6 @@ export type HookIo = {
 const INVALID = 'invalid' as const;
 const FRESH_MS = 24 * 60 * 60 * 1000;
 const NO_TENANT = '_'; // repo files written before V1a name no tenant: the API picks the only membership
-export const PRECEDENCE = 'Si una regla de la organización y una personal chocan, gana la de la organización; las personales solo pueden agregar exigencias.';
-const RULES_OVER_BUDGET = '⚠ Las reglas vigentes no caben en el presupuesto de la sesión: llegan completas, pero sin fichas del proyecto.';
 
 export const cachePath = (home: string, env: Env, tenant: string | null, corpus: string): string => join(configDir(home), 'cache', env, tenant ?? NO_TENANT, `${corpus}.json`);
 const loginCommand = (env: Env): string => (env === 'prod' ? 'tarvik login' : `tarvik login --env ${env}`);
@@ -87,14 +87,14 @@ async function fetchSessionPackage(io: Pick<HookIo, 'homeDir' | 'now'>, env: Env
 
 /**
  * Tarvik answered, but not with the package: decided by the server's `reason` (RES-078). «Name the tenant» (final review #2),
- * «log in again» for refused credentials, else one Spanish line: the reason's, or the status and the detail. Never «sin conexión»:
+ * «log in again» for refused credentials, else one line: the reason's, or the status and the detail. Never «sin conexión»:
  * that is only for no answer at all.
  */
 async function refusal(env: Env, source: Source, res: Response): Promise<Fetched> {
   const rejection = parseRejection(res.status, await res.json().catch(() => null));
   if (rejection.reason === 'tenant_required') return { kind: 'tenant_required', tenants: rejection.tenants };
   if (isSessionRefusal(rejection)) return { kind: 'unauthenticated' };
-  return { kind: 'refused', message: describeRejection(env, rejection, source.tenant, 'Tarvik respondió') };
+  return { kind: 'refused', message: describeRejection(env, rejection, source.tenant, t().answered) };
 }
 
 async function readCache(home: string, env: Env, source: Source): Promise<SealedPackage | null> {
@@ -134,25 +134,25 @@ async function blockFor(io: HookIo, env: Env, source: Source, timed: HookIo['fet
     return { text: renderPackage(fetched.pkg), pkg: fetched.pkg };
   }
   if (fetched.kind === 'tenant_required') {
-    return { text: `Tarvik: ${label(source)} no dice de qué tenant es; nombra el tenant en .claude/tarvik.json o en el mapa: ${fetched.tenants.join(', ')}.`, pkg: cached };
+    return { text: t().start.whichTenant(label(source), fetched.tenants.join(', ')), pkg: cached };
   }
   if (fetched.kind === 'refused') {
     // No closing period after the time: the formatted time already ends in one («p. m.»).
     const sentence = fetched.message.endsWith('.') ? fetched.message : `${fetched.message}.`;
     if (cached === null) return { text: `Tarvik (${label(source)}): ${sentence}`, pkg: null };
-    return { text: renderPackage(cached, `${sentence} Uso la copia del ${formatMoment(cached.created_at)}`), pkg: cached };
+    return { text: renderPackage(cached, `${sentence} ${t().start.usingCopy(formatMoment(cached.created_at))}`), pkg: cached };
   }
   const hasSession = (await readCredentials(io.homeDir, env)) !== null;
   if (cached === null) {
     const text = fetched.kind === 'unauthenticated' || !hasSession
-      ? `Tarvik: no hay sesión ni copia local del corpus ${label(source)}. Corre \`${loginCommand(env)}\`.`
-      : `Tarvik: sin conexión y sin copia local del corpus ${label(source)}.`;
+      ? t().start.noSession(label(source), loginCommand(env))
+      : t().start.noConnection(label(source));
     return { text, pkg: null };
   }
   // No closing period: the formatted time already ends in one («p. m.»).
   const note = fetched.kind === 'unauthenticated'
-    ? `Sesión vencida: corre \`${loginCommand(env)}\`. Uso la copia del ${formatMoment(cached.created_at)}`
-    : `Sin conexión con Tarvik: copia del ${formatMoment(cached.created_at)}`;
+    ? t().start.expiredCopy(loginCommand(env), formatMoment(cached.created_at))
+    : t().start.offlineCopy(formatMoment(cached.created_at));
   return { text: renderPackage(cached, note), pkg: cached };
 }
 
@@ -172,7 +172,7 @@ async function fillRemote(io: HookIo, timed: HookIo['fetch'], map: ProjectMap, g
 /** Claude Code `SessionStart` hook (V0b §6.3, V1a §7.1): one sealed package per source, the organization first; never blocks the start. */
 export async function runSessionStartHook(io: HookIo): Promise<{ stdout: string; exitCode: 0 }> {
   const repo = await findConfig(io.cwd);
-  if (repo === INVALID) return output('Tarvik: el corpus de .claude/tarvik.json no es válido.');
+  if (repo === INVALID) return output(t().start.badRepoFile);
   // One deadline for the whole start, every refresh and request included: a slow Tarvik never holds the session longer.
   const deadline = AbortSignal.timeout(io.timeoutMs);
   const timed: HookIo['fetch'] = (url, init) => io.fetch(url, { ...init, signal: deadline });
@@ -189,13 +189,14 @@ export async function runSessionStartHook(io: HookIo): Promise<{ stdout: string;
   if (resolved.sources.length === 0) { await fill; return { stdout: '', exitCode: 0 }; }
   const stale: Source[] = [];
   const [blocks] = await Promise.all([Promise.all(resolved.sources.map((s) => blockFor(io, resolved.env, s, timed, stale))), fill]);
-  if (stale.length > 0) io.refreshLater?.(resolved.env, stale);
+  // The language of the account is asked in the background too, even when no copy needs it.
+  if (stale.length > 0 || (await accountLocaleIsDue(io.homeDir, resolved.env, io.now()))) io.refreshLater?.(resolved.env, stale);
   const tenants = new Set(resolved.sources.map((s) => s.tenant));
-  const warnings = blocks.some((b) => b.pkg?.degraded.includes('rules_over_budget') === true) ? [RULES_OVER_BUDGET] : [];
+  const warnings = blocks.some((b) => b.pkg?.degraded.includes('rules_over_budget') === true) ? [t().start.overBudget] : [];
   const header = [
-    ...(tenants.size > 1 ? [`> ${PRECEDENCE}`] : []),
+    ...(tenants.size > 1 ? [`> ${t().start.precedence}`] : []),
     ...warnings,
-    ...(resolved.mapped ? [] : ['> Carpeta sin proyecto en Tarvik: corre `tarvik project add` para asociarla.']),
+    ...(resolved.mapped ? [] : [`> ${t().start.unmapped}`]),
   ];
   return output([...header, ...blocks.map((b) => b.text)].join('\n\n'));
 }
@@ -204,8 +205,8 @@ export async function runSessionStartHook(io: HookIo): Promise<{ stdout: string;
 export async function refreshCaches(io: Pick<HookIo, 'homeDir' | 'fetch' | 'now' | 'timeoutMs'>, env: Env, sources: Source[]): Promise<void> {
   const deadline = AbortSignal.timeout(io.timeoutMs);
   const timed: HookIo['fetch'] = (url, init) => io.fetch(url, { ...init, signal: deadline });
-  await Promise.all(sources.map(async (source) => {
+  await Promise.all([refreshAccountLocale({ ...io, fetch: timed }, env), ...sources.map(async (source) => {
     const fetched = await fetchSessionPackage(io, env, source, timed);
     if (fetched.kind === 'package') await writeCache(io.homeDir, env, source, fetched.pkg);
-  }));
+  })]);
 }

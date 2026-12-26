@@ -10,4 +10,6 @@ tarvik install codex      # o: tarvik install opencode
 
 En Claude Code no hace falta: el [plugin](https://github.com/xolken/tarvik-kit) trae este mismo cliente.
 
+Speaks English, Spanish and Portuguese: it follows the language of your Tarvik account, then your system’s (`TARVIK_LANG=en|es|pt` to set it). Docs: [docs.tarvik.co/en](https://docs.tarvik.co/en).
+
 Guía: [Tarvik en otros agentes](https://github.com/xolken/tarvik-kit/blob/main/docs/otros-agentes.md). Licencia MIT.

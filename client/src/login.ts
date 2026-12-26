@@ -1,3 +1,4 @@
+import { t } from './i18n/index.js';
 import type { Credentials, Env } from './credentials.js';
 
 export const BASE_URLS: Record<Env, { web: string; api: string }> = {
@@ -23,6 +24,8 @@ export type ClientIo = {
   save: (credentials: Credentials) => Promise<void>;
   load: () => Promise<Credentials | null>;
   forget: () => Promise<void>;
+  /** Right after the session is saved (RES-111). */
+  opened?: () => Promise<void>;
 };
 export type LoginError = 'access_denied' | 'expired_token' | 'server_error';
 /** not_logged_in: no credentials. session_expired: the server refused the refresh token (V2 2.1: 30 days idle, 90 since authorizing, or revoked). unavailable: the server did not answer. */
@@ -51,7 +54,7 @@ export async function login(env: Env, io: ClientIo): Promise<Result<object, Logi
   const codeResponse = await io.fetch(`${urls.web}/api/auth/device/code`, { ...request, headers: { ...(request.headers as Record<string, string>), 'user-agent': USER_AGENT } });
   const started = codeResponse.ok ? ((await codeResponse.json().catch(() => null)) as DeviceCode | null) : null;
   if (started === null || typeof started.device_code !== 'string') return { ok: false, error: 'server_error' };
-  io.print(`Abre ${started.verification_uri_complete} y confirma el código ${started.user_code}.`);
+  io.print(t().login.open(started.verification_uri_complete, started.user_code));
   let interval = (started.interval ?? 5) * SECOND_MS;
   let wait = interval;
   for (;;) {
@@ -72,7 +75,8 @@ export async function login(env: Env, io: ClientIo): Promise<Result<object, Logi
     const credentials = res.ok ? toCredentials(answer, io.now()) : null;
     if (credentials === null) return { ok: false, error: 'server_error' };
     await io.save(credentials);
-    io.print('Listo: sesión de Tarvik abierta.');
+    await io.opened?.(); // the language of the account, before anything else is said
+    io.print(t().login.done);
     return { ok: true };
   }
 }

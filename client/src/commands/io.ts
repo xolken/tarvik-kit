@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.js';
 import type { RejectionReason } from '@tarvik/contract';
 import { readCredentials, saveCredentials, type Env } from '../credentials.js';
 import { BASE_URLS, freshAccessToken, type TokenError } from '../login.js';
@@ -15,13 +16,12 @@ export async function apiFetch(io: CommandIo, env: Env, tenant: string | null, p
   return io.fetch(`${BASE_URLS[env].api}${path}`, { ...init, headers });
 }
 
-const loginCommand = (env: Env): string => `\`tarvik login${env === 'prod' ? '' : ` --env ${env}`}\``;
+export const loginCommand = (env: Env): string => `tarvik login${env === 'prod' ? '' : ` --env ${env}`}`;
 
 /** What to do when there is no usable session: no credentials, an authorization the server refused (V2 2.1), or no answer. */
 export function loginHint(env: Env, reason: TokenError = 'not_logged_in'): string {
-  if (reason === 'session_expired') return `La autorización de Tarvik venció: corre ${loginCommand(env)} para volver a autorizar.`;
-  if (reason === 'unavailable') return 'Tarvik no respondió al renovar la sesión: intenta de nuevo en un momento.';
-  return `No hay sesión de Tarvik: corre ${loginCommand(env)}.`;
+  const w = t().login;
+  return reason === 'session_expired' ? w.expired(loginCommand(env)) : reason === 'unavailable' ? w.unavailable : w.none(loginCommand(env));
 }
 
 /**
@@ -49,41 +49,15 @@ export async function readRejection(res: Response): Promise<Rejection> {
   return parseRejection(res.status, body);
 }
 
-const isKnownReason = (reason: string | null): reason is RejectionReason => reason !== null && Object.hasOwn(REASON_TEXT, reason);
+const isKnownReason = (reason: string | null): reason is RejectionReason => reason !== null && Object.hasOwn(t().reasons, reason);
 
-/** One Spanish line per reason; a Record so a reason added to the contract fails the typecheck until it has its message. */
-const REASON_TEXT: Record<RejectionReason, (env: Env, r: Rejection, named: string | null) => string> = {
-  invalid_credentials: (env) => loginHint(env, 'session_expired'),
-  login_required: (env) => loginHint(env, 'not_logged_in'),
-  api_key_not_allowed: (env) => `Esta acción es solo para personas y Tarvik recibió una llave de API: corre ${loginCommand(env)} para usar tu sesión.`,
-  no_tenant: (env) => `Tu cuenta no pertenece a ninguna organización de Tarvik: pide una invitación o entra a ${BASE_URLS[env].web}.`,
-  not_a_member: (_env, r, named) => {
-    const tenant = r.tenant ?? named;
-    const own = r.tenants.length === 0 ? '' : ` Tus organizaciones: ${r.tenants.join(', ')}.`;
-    return `No eres miembro de ${tenant === null ? 'esa organización' : `la organización ${tenant}`}: revisa el tenant o pide una invitación a esa organización.${own}`;
-  },
-  tenant_required: (_env, r) => `Perteneces a varias organizaciones: indica cuál con --tenant${r.tenants.length === 0 ? '' : ` (${r.tenants.join(', ')})`}.`,
-  sessions_closed: (env, r, named) => {
-    const tenant = r.tenant ?? named;
-    return `Tu organización ${tenant === null ? '' : `${tenant} `}cerró tus sesiones: corre ${loginCommand(env)} para volver a autorizar.`;
-  },
-  // Contract 1.6.0 (Tarvik V2 2.3): the organization's MFA rule and its shorter cap on agent authorizations.
-  mfa_required: (env, r, named) => {
-    const tenant = r.tenant ?? named;
-    return `Tu organización ${tenant === null ? '' : `${tenant} `}exige verificación en dos pasos: entra a la app, actívala o verifica y corre ${loginCommand(env)} para volver a autorizar.`;
-  },
-  authorization_expired: (env, r, named) => {
-    const tenant = r.tenant ?? named;
-    return `La autorización de este equipo venció en tu organización ${tenant === null ? '' : `${tenant} `}(su límite es más corto que el de Tarvik): corre ${loginCommand(env)} para volver a autorizar.`;
-  },
-};
-
-/** The Spanish line for a refusal whose reason the kit knows; null for none or a newer one (a generic refusal). */
+/** The line for a refusal whose reason the kit knows, in the language of the person; null for none or a newer one (a generic refusal). */
 export function rejectionText(env: Env, rejection: Rejection, named: string | null): string | null {
-  return isKnownReason(rejection.reason) ? REASON_TEXT[rejection.reason](env, rejection, named) : null;
+  if (!isKnownReason(rejection.reason)) return null;
+  return t().reasons[rejection.reason]({ login: loginCommand(env), web: BASE_URLS[env].web, tenant: rejection.tenant ?? named, tenants: rejection.tenants });
 }
 
-/** What to print for a refusal: its reason in Spanish, else `<failed>: <status>` with the server's detail appended. */
+/** What to print for a refusal: its reason's line, else `<failed>: <status>` with the server's detail appended. */
 export function describeRejection(env: Env, rejection: Rejection, named: string | null, failed: string): string {
   return rejectionText(env, rejection, named) ?? `${failed}: ${rejection.status}${rejection.detail === null ? '' : ` · ${rejection.detail}`}`;
 }

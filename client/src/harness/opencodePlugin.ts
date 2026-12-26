@@ -1,4 +1,4 @@
-import { CAPTURE_REMINDER, MIN_TOOL_CALLS, SEGMENT_TOOL_CALLS } from '../stopHook.js';
+import { captureReminder, MIN_TOOL_CALLS, SEGMENT_TOOL_CALLS } from '../stopHook.js';
 
 /**
  * The OpenCode v2 plugin (RES-055) that `tarvik install opencode` writes to ~/.config/opencode/plugins/tarvik/index.js.
@@ -7,12 +7,13 @@ import { CAPTURE_REMINDER, MIN_TOOL_CALLS, SEGMENT_TOOL_CALLS } from '../stopHoo
  * - Capture reminder: OpenCode cannot block a stop, so when the session goes idle after a segment of tool calls without a
  *   `tarvik_propose`, it sends the reminder as a new prompt. The first segment is MIN_TOOL_CALLS long, the next ones
  *   SEGMENT_TOOL_CALLS (RES-041, RES-052), and the reminder turn itself does not count. TARVIK_CAPTURE_REMINDER=0 turns it off.
+ * The reminder is written in the language of the person at install time (RES-111).
  * It calls `tarvik` from the PATH (the npm package @tarvik/cli) and never fails a session: the worst case is no context.
  */
-export const OPENCODE_PLUGIN = `// Written by \`tarvik install opencode\` (@tarvik/cli). Reinstall to update it; local edits are overwritten.
+export const opencodePlugin = (): string => `// Written by \`tarvik install opencode\` (@tarvik/cli). Reinstall to update it; local edits are overwritten.
 import { spawn } from 'node:child_process';
 
-const REMINDER = ${JSON.stringify(CAPTURE_REMINDER)};
+const REMINDER = ${JSON.stringify(captureReminder())};
 const FIRST = ${MIN_TOOL_CALLS};
 const NEXT = ${SEGMENT_TOOL_CALLS};
 

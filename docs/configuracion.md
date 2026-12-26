@@ -125,6 +125,18 @@ El MCP del plugin apunta a producción. Para QA, agrega en tu configuración de 
 | Variable | Efecto |
 |---|---|
 | `TARVIK_CAPTURE_REMINDER=0` | Apaga el recordatorio de captura del hook `Stop`. Puedes ponerla en `env` de `~/.claude/settings.json`. |
+| `TARVIK_LANG=es` | Fija el idioma del kit: `es`, `en` o `pt`. |
+
+## Idioma
+
+El comando `tarvik`, los avisos del arranque y el recordatorio de captura salen en español, inglés o portugués. El kit usa el primero que encuentre:
+
+1. `TARVIK_LANG`.
+2. El idioma que elegiste en la app. Se lee al iniciar sesión y en segundo plano, y se guarda en `locale.<env>.json`: un cambio en la app se ve en las sesiones siguientes.
+3. El idioma de tu sistema (`LC_ALL`, `LC_MESSAGES`, `LANG`).
+4. Inglés.
+
+Las reglas y las notas llegan en el idioma en que se escribieron. Los comandos, sus opciones y los campos de `--json` no cambian; de un error en `--json`, solo su `message` sale en tu idioma. En OpenCode, el recordatorio queda en el idioma que tenías al instalar: repite `tarvik install opencode` para cambiarlo.
 
 ## Archivos locales
 
@@ -133,6 +145,7 @@ Todo vive en `~/.config/tarvik/`, con permisos `0700` para la carpeta y `0600` p
 | Archivo | Contenido |
 |---|---|
 | `credentials.<env>.json` | Los tokens de la sesión de ese entorno. |
+| `locale.<env>.json` | El idioma de tu cuenta, para no consultarlo en cada arranque. |
 | `projects.json` | Tu mapa de proyectos. |
 | `projects.sync.<env>.json` | La versión del mapa de tu cuenta que vio este equipo y cuándo la consultó. |
 | `cache/<env>/<tenant>/<corpus>.json` | La última copia del paquete de cada fuente, para arrancar sin red. |

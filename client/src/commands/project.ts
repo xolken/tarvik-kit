@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.js';
 import { resolve } from 'node:path';
 import { findGitRemote, findGitRepo } from '../gitRemote.js';
 import { defaultCapture, readProjectMap, resolveSources, saveProjectMap, type ProjectMap, type Source } from '../projects.js';
@@ -18,15 +19,15 @@ async function saveAndPush(io: CommandIo, env: CommandArgs['env'], map: ProjectM
 /** `tarvik project sync`: the account's map replaces this computer's; with none in the account, this one is uploaded. */
 async function sync(io: CommandIo, env: CommandArgs['env']): Promise<number> {
   const pulled = await pullProjectMap(io, env);
-  if (pulled === 'pulled') { io.print('Mapa de proyectos traído de tu cuenta.'); return 0; }
+  if (pulled === 'pulled') { io.print(t().map.pulled); return 0; }
   if (pulled === 'no_session' || pulled === 'session_expired') { io.print(loginHint(env, pulled === 'no_session' ? 'not_logged_in' : pulled)); return 1; }
-  if (pulled === 'offline') { io.print('No se pudo leer el mapa de tu cuenta: revisa la conexión.'); return 1; } // no answer at all
+  if (pulled === 'offline') { io.print(t().map.offline); return 1; } // no answer at all
   if (typeof pulled === 'object') { io.print(pulled.refused); return 1; }
   const local = await readProjectMap(io.homeDir);
-  if (local === null) { io.print('No hay mapa de proyectos ni en tu cuenta ni en este equipo.'); return 0; }
+  if (local === null) { io.print(t().map.none); return 0; }
   const pushed = await pushProjectMap(io, env, local);
   if (pushed === 'no_session' || pushed === 'session_expired') { io.print(loginHint(env, pushed === 'no_session' ? 'not_logged_in' : pushed)); return 1; }
-  io.print(pushed === 'saved' ? 'Mapa de este equipo subido a tu cuenta.' : (pushNotice(pushed) ?? 'No se pudo subir el mapa.'));
+  io.print(pushed === 'saved' ? t().map.pushed : (pushNotice(pushed) ?? t().map.pushFailed));
   return pushed === 'saved' ? 0 : 1;
 }
 
@@ -45,17 +46,17 @@ export async function projectCommand(io: CommandIo, action: 'add' | 'list' | 're
     return 0;
   }
   if (action === 'list') {
-    io.print(`por defecto → ${describe(map.default)}`);
+    io.print(`${t().map.byDefault} → ${describe(map.default)}`);
     for (const p of map.paths) {
       const capture = p.capture ?? defaultCapture(p.sources, map.default[0]?.tenant);
-      io.print(`${p.prefix}${p.remote === undefined ? '' : ` (${p.remote})`} → ${describe(p.sources)}${capture === null ? '' : ` · captura → ${describe([capture])}`}`);
+      io.print(`${p.prefix}${p.remote === undefined ? '' : ` (${p.remote})`} → ${describe(p.sources)}${capture === null ? '' : ` · ${t().map.capture} → ${describe([capture])}`}`);
     }
     return 0;
   }
   const others = map.paths.filter((p) => p.prefix !== prefix);
   if (action === 'remove') { await saveAndPush(io, args.env, { ...map, paths: others }); return 0; }
   const { tenant, corpus } = args.flags;
-  if (tenant === undefined || corpus === undefined) { io.print('Uso: tarvik project add --tenant <t> --corpus <c> [--path <carpeta>] [--capture <tenant>/<corpus>]'); return 2; }
+  if (tenant === undefined || corpus === undefined) { io.print(t().map.usage); return 2; }
   const capture = parseSource(args.flags['capture']) ?? undefined;
   const existing = map.paths.find((p) => p.prefix === prefix)?.sources ?? [];
   const previous = map.paths.find((p) => p.prefix === prefix)?.capture;
