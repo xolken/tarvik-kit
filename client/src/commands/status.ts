@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.js';
 import { findGitRemote } from '../gitRemote.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -17,7 +18,7 @@ type Health = {
 
 /**
  * A source whose health could not be read, in `--json` (RES-078): the HTTP status, the server's `code` and `reason` (null when it sent
- * none) and the Spanish line the plain output prints.
+ * none) and the line the plain output prints.
  */
 export type SourceError = { tenant: string | null; corpus: string; status: number; code: string | null; reason: string | null; message: string };
 type Entry = { source: string; health: Health } | { source: string; error: SourceError };
@@ -38,7 +39,7 @@ export async function statusCommand(io: CommandIo, args: CommandArgs): Promise<n
     const name = `${source.tenant ?? '?'}/${source.corpus}`;
     if (res.ok) { entries.push({ source: name, health: (await res.json()) as Health }); continue; } // shape of /v1/health-report
     const rejection = await readRejection(res);
-    const message = describeRejection(args.env, rejection, source.tenant, `No se leyó la salud de ${name}`);
+    const message = describeRejection(args.env, rejection, source.tenant, t().status.unread(name));
     // Refused credentials fail every source alike: say why once. Anything else (one organization that closed the sessions, a
     // corpus that is gone) belongs to its source: the others are still read, and none is skipped silently.
     if (isSessionRefusal(rejection)) { io.print(message); return 1; }
@@ -62,13 +63,14 @@ export async function statusCommand(io: CommandIo, args: CommandArgs): Promise<n
 }
 
 function describe(source: string, h: Health): string {
+  const w = t().status;
   return [
-    `${source}: ${h.proposals_awaiting} en la cola`,
-    `${h.provisionals_expiring} provisionales por vencer (${h.provisionals_expired} vencidos)`,
-    `${h.open_contradictions} contradicciones`,
-    `${h.unresolved_links.length} enlaces rotos`,
-    `${h.stale_cards.length} fichas viejas`,
-    `IA de la organización US$${(h.tenant_spend_usd ?? h.vertex_spend_usd ?? 0).toFixed(2)} este mes`,
-    ...(h.spend_paused === true ? ['en pausa por el límite del servicio'] : []),
+    `${source}: ${w.queue(h.proposals_awaiting)}`,
+    w.provisionals(h.provisionals_expiring, h.provisionals_expired),
+    w.contradictions(h.open_contradictions),
+    w.links(h.unresolved_links.length),
+    w.cards(h.stale_cards.length),
+    w.spend((h.tenant_spend_usd ?? h.vertex_spend_usd ?? 0).toFixed(2)),
+    ...(h.spend_paused === true ? [w.paused] : []),
   ].join(' · ');
 }

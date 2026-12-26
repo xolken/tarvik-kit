@@ -1,6 +1,7 @@
+import { t } from './i18n/index.js';
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { OPENCODE_PLUGIN } from './harness/opencodePlugin.js';
+import { opencodePlugin } from './harness/opencodePlugin.js';
 
 /**
  * `tarvik install <harness>` (RES-055): sets up Tarvik in another coding agent at the user level, with the CLI from npm as the
@@ -31,7 +32,7 @@ type HooksFile = { hooks?: Record<string, HookGroup[]> } & Record<string, unknow
 async function readJson(path: string): Promise<unknown> {
   try { return JSON.parse(await readFile(path, 'utf8')) as unknown; } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
-    throw new Error(`No pude leer ${path}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(t().install.unreadable(path, error instanceof Error ? error.message : String(error)));
   }
 }
 
@@ -68,12 +69,12 @@ async function installCodex(io: InstallIo): Promise<string[]> {
   });
   await mkdir(codexHome, { recursive: true });
   await writeFile(path, `${JSON.stringify(merged, null, 2)}\n`);
-  io.print(`Hooks de arranque y cierre en ${path}.`);
-  const steps = ['Abre Codex y aprueba los dos hooks de Tarvik con `/hooks`: Codex no ejecuta un hook nuevo hasta que lo apruebas.'];
+  io.print(t().install.hooks(path));
+  const steps = [t().install.approve];
   await io.run('codex', ['mcp', 'remove', 'tarvik']);
   const added = await io.run('codex', ['mcp', 'add', 'tarvik', '--', 'tarvik', 'mcp']);
-  if (added?.code === 0) io.print('MCP `tarvik` en Codex, con tu sesión del CLI (`tarvik mcp`).');
-  else steps.push('Registra el MCP: `codex mcp add tarvik -- tarvik mcp`.');
+  if (added?.code === 0) io.print(t().install.mcp('Codex'));
+  else steps.push(t().install.addMcp('codex mcp add tarvik -- tarvik mcp'));
   return steps;
 }
 
@@ -81,31 +82,31 @@ async function installOpencode(io: InstallIo): Promise<string[]> {
   const dir = join(io.homeDir, '.config', 'opencode');
   const plugin = join(dir, 'plugins', 'tarvik', 'index.js');
   await mkdir(join(dir, 'plugins', 'tarvik'), { recursive: true });
-  await writeFile(plugin, OPENCODE_PLUGIN);
-  io.print(`Plugin de contexto y recordatorio de captura en ${plugin}.`);
+  await writeFile(plugin, opencodePlugin());
+  io.print(t().install.plugin(plugin));
   const steps: string[] = [];
   const configs = await Promise.all(['opencode.jsonc', 'opencode.json'].map((f) => readFile(join(dir, f), 'utf8').catch(() => '')));
   if (configs.some((text) => /"tarvik"\s*:/.test(text))) {
-    io.print('OpenCode ya tiene un MCP llamado `tarvik`: lo dejo como está.');
+    io.print(t().install.hasMcp);
   } else {
     const added = await io.run('opencode', ['mcp', 'add', 'tarvik', '--global', '--', 'tarvik', 'mcp']);
-    if (added?.code === 0) io.print('MCP `tarvik` en OpenCode, con tu sesión del CLI (`tarvik mcp`).');
-    else steps.push('Registra el MCP: `opencode mcp add tarvik --global -- tarvik mcp`.');
+    if (added?.code === 0) io.print(t().install.mcp('OpenCode'));
+    else steps.push(t().install.addMcp('opencode mcp add tarvik --global -- tarvik mcp'));
   }
   if (configs.some((text) => text.includes('tarvik-kit/plugins/tarvik/skills'))) {
-    steps.push('Tu configuración de OpenCode también carga las skills desde una copia del repo `tarvik-kit`: quita esa ruta de `skills` para no tenerlas dos veces.');
+    steps.push(t().install.twice);
   }
-  steps.push('Reinicia OpenCode para que cargue el plugin.');
+  steps.push(t().install.restart);
   return steps;
 }
 
 export async function install(io: InstallIo, harness: Harness): Promise<number> {
   const skills = await installSkills(io);
-  io.print(`Skills en ${join(io.homeDir, '.agents', 'skills')}: ${skills.join(', ')}.`);
+  io.print(t().install.skills(join(io.homeDir, '.agents', 'skills'), skills.join(', ')));
   const steps = harness === 'codex' ? await installCodex(io) : await installOpencode(io);
-  if (!(await io.loggedIn())) steps.unshift('Inicia sesión: `tarvik login`.');
+  if (!(await io.loggedIn())) steps.unshift(t().install.signIn);
   io.print('');
-  io.print(steps.length === 0 ? 'Listo.' : 'Falta:');
+  io.print(steps.length === 0 ? t().install.done : t().install.missing);
   steps.forEach((step, i) => { io.print(`${i + 1}. ${step}`); });
   return 0;
 }

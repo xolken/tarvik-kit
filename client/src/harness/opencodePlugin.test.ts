@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { CAPTURE_REMINDER, MIN_TOOL_CALLS, SEGMENT_TOOL_CALLS } from '../stopHook.js';
-import { OPENCODE_PLUGIN } from './opencodePlugin.js';
+import { captureReminder, MIN_TOOL_CALLS, SEGMENT_TOOL_CALLS } from '../stopHook.js';
+import { opencodePlugin } from './opencodePlugin.js';
 
 type Hook = (event: Record<string, unknown>) => Promise<void> | void;
 type Plugin = { id: string; setup: (ctx: unknown) => Promise<(() => void) | undefined> };
@@ -12,7 +12,7 @@ type Module = { createTarvikPlugin: (run: (args: string[], input: unknown) => Pr
 
 async function load(): Promise<Module> {
   const file = join(await mkdtemp(join(tmpdir(), 'tarvik-oc-')), 'index.mjs');
-  await writeFile(file, OPENCODE_PLUGIN);
+  await writeFile(file, opencodePlugin());
   return import(pathToFileURL(file).href) as Promise<Module>;
 }
 
@@ -85,7 +85,7 @@ describe('OpenCode plugin (RES-055)', () => {
     expect(f.prompts).toEqual([]);
     await f.tools('s1', 1);
     await f.emitIdle('s1');
-    expect(f.prompts).toEqual([{ sessionID: 's1', text: CAPTURE_REMINDER }]);
+    expect(f.prompts).toEqual([{ sessionID: 's1', text: captureReminder() }]);
     await f.tools('s1', MIN_TOOL_CALLS);
     await f.emitIdle('s1');
     expect(f.prompts).toHaveLength(1);

@@ -1,3 +1,4 @@
+import { t } from './i18n/index.js';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { configDir } from './credentials.js';
@@ -6,7 +7,7 @@ import { configDir } from './credentials.js';
  * RES-041 and RES-052: after a long turn, the agent weighs `tarvik-capture`. The first time in a session it only needs the long turn;
  * after that, also a whole segment of work since the last reminder and since the last proposal. Only the client: no network, no cost.
  */
-export const CAPTURE_REMINDER = 'Antes de cerrar, evalúa con el criterio de `tarvik-capture` si este trabajo dejó algo que valga recordar (un bug con causa no obvia, una decisión con alternativas, una configuración difícil de encontrar). Si sí, captúralo; si no, termina sin mencionarlo.';
+export const captureReminder = (): string => t().captureReminder;
 /** Tool calls since the last prompt that make a turn long enough to deserve the reminder [to calibrate]. */
 export const MIN_TOOL_CALLS = 8;
 /** RES-052: tool calls since the last reminder and since the last proposal before reminding again [to calibrate]. */
@@ -43,7 +44,7 @@ export async function runStopHook(input: unknown, io: StopIo): Promise<string> {
     await mkdir(remindersDir(io.homeDir), { recursive: true, mode: 0o700 });
     await writeFile(marker, JSON.stringify({ at: io.now().toISOString(), toolCalls: session.toolCalls }));
     await pruneMarkers(io);
-    return JSON.stringify({ decision: 'block', reason: CAPTURE_REMINDER });
+    return JSON.stringify({ decision: 'block', reason: captureReminder() });
   } catch {
     return '';
   }

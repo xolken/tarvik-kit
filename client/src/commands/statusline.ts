@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.js';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { configDir } from '../credentials.js';
@@ -20,8 +21,8 @@ export async function statuslineCommand(io: CommandIo, args: CommandArgs): Promi
   const cache = join(configDir(io.homeDir), 'cache', args.env);
   const newest = await newestCopy(cache);
   const health = await readFile(join(cache, 'health.json'), 'utf8').then((r) => JSON.parse(r) as { proposals_awaiting?: number; provisionals_expiring?: number }, () => null);
-  const parts = [newest === null ? 'tvk ○ sin copia' : `tvk ● copia ${age(io.now().getTime() - newest)}`];
-  if (health?.proposals_awaiting !== undefined && health.proposals_awaiting > 0) parts.push(`cola ${health.proposals_awaiting}`);
+  const parts = [newest === null ? `tvk ○ ${t().line.noCopy}` : `tvk ● ${t().line.copy(age(io.now().getTime() - newest))}`];
+  if (health?.proposals_awaiting !== undefined && health.proposals_awaiting > 0) parts.push(`${t().line.queue} ${health.proposals_awaiting}`);
   if (health?.provisionals_expiring !== undefined && health.provisionals_expiring > 0) parts.push(`prov ${health.provisionals_expiring}`);
   io.print(parts.join(' · '));
   return 0;

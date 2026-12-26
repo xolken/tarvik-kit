@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CAPTURE_REMINDER, MIN_TOOL_CALLS, SEGMENT_TOOL_CALLS, runStopHook, type StopIo } from './stopHook.js';
+import { captureReminder, MIN_TOOL_CALLS, SEGMENT_TOOL_CALLS, runStopHook, type StopIo } from './stopHook.js';
 
 // RES-041 and RES-052: a Stop hook asks the agent to weigh `tarvik-capture` after a long turn; again only after a segment of work.
 const NOW = new Date('2026-12-02T15:00:00.000Z');
@@ -28,8 +28,8 @@ describe('Stop hook: capture reminder (RES-041)', () => {
   it('blocks once with the reminder after a long turn', async () => {
     const { io, input } = await setup(LONG);
     const out = await runStopHook(input(), io);
-    expect(JSON.parse(out)).toEqual({ decision: 'block', reason: CAPTURE_REMINDER });
-    expect(CAPTURE_REMINDER).toContain('tarvik-capture');
+    expect(JSON.parse(out)).toEqual({ decision: 'block', reason: captureReminder() });
+    expect(captureReminder()).toContain('tarvik-capture');
   });
 
   it('does not remind again until a segment of work has passed', async () => {
@@ -46,7 +46,7 @@ describe('Stop hook: capture reminder (RES-041)', () => {
     await writeFile(transcript, `${[...LONG, ...short].map((e) => JSON.stringify(e)).join('\n')}\n`);
     expect(await runStopHook(input(), io)).toBe(''); // one call short of a segment
     await writeFile(transcript, `${[...LONG, ...short, prompt('más'), ...calls(MIN_TOOL_CALLS), said('c')].map((e) => JSON.stringify(e)).join('\n')}\n`);
-    expect(JSON.parse(await runStopHook(input(), io))).toEqual({ decision: 'block', reason: CAPTURE_REMINDER });
+    expect(JSON.parse(await runStopHook(input(), io))).toEqual({ decision: 'block', reason: captureReminder() });
   });
 
   it('a proposal in the session restarts the segment', async () => {
@@ -131,7 +131,7 @@ describe('Stop hook in Codex (RES-055)', () => {
 
   it('reminds after a long Codex turn', async () => {
     const { io, input } = await setup([codexPrompt('arregla'), ...codexCalls(MIN_TOOL_CALLS)]);
-    expect(JSON.parse(await runStopHook(input(), io))).toEqual({ decision: 'block', reason: CAPTURE_REMINDER });
+    expect(JSON.parse(await runStopHook(input(), io))).toEqual({ decision: 'block', reason: captureReminder() });
   });
 
   it('counts only since the last Codex prompt and stays quiet after a proposal', async () => {

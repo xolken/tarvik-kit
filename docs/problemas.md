@@ -1,6 +1,6 @@
 # Solución de problemas
 
-Empieza siempre con `! tarvik doctor`. Esto es lo que significa cada aviso.
+Empieza siempre con `! tarvik doctor`. Esto es lo que significa cada aviso, como sale en español; en inglés y portugués dice lo mismo ([idioma del kit](configuracion.md#idioma)).
 
 | Aviso o síntoma | Causa | Qué hacer |
 |---|---|---|

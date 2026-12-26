@@ -15,6 +15,8 @@ import { refreshCaches, runSessionStartHook } from './hook.js';
 import { runStopHook } from './stopHook.js';
 import { BASE_URLS, freshAccessToken, login, logout, type ClientIo } from './login.js';
 import { runMcpBridge } from './mcpBridge.js';
+import { forgetAccountLocale, readAccountLocale, refreshAccountLocale } from './accountLocale.js';
+import { chooseLocale, setLocale, t } from './i18n/index.js';
 import { install } from './install.js';
 import { spawn as spawnChild } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -81,13 +83,24 @@ function runCommand(command: GenericCommand, args: CommandArgs): Promise<number>
   }
 }
 
+/** RES-111: only local files, so no command waits for its language. A session in the other environment is the same person. */
+async function useTheirLanguage(env: Env): Promise<void> {
+  const account = (await readAccountLocale(homedir(), env)) ?? (await readAccountLocale(homedir(), env === 'prod' ? 'qa' : 'prod')) ?? null;
+  setLocale(chooseLocale(process.env, account, () => Intl.DateTimeFormat().resolvedOptions().locale));
+}
+
 async function main(): Promise<number> {
+  await useTheirLanguage(process.argv.includes('qa') ? 'qa' : 'prod'); // before the arguments: a wrong use is explained too
   const args = parseArgs(process.argv.slice(2));
   if (!args.ok) { process.stderr.write(`${args.message}\n`); return 2; }
   const io = realIo(args.env);
   if (args.command === 'login') {
-    const result = await login(args.env, io);
-    if (!result.ok) process.stderr.write(`No se abrió la sesión: ${result.error}\n`);
+    const opened = async (): Promise<void> => {
+      await refreshAccountLocale({ homeDir: homedir(), fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(HOOK_TIMEOUT_MS) }), now: () => new Date() }, args.env);
+      await useTheirLanguage(args.env);
+    };
+    const result = await login(args.env, { ...io, opened });
+    if (!result.ok) process.stderr.write(`${t().login.failed(result.error)}\n`);
     return result.ok ? 0 : 1;
   }
   if (args.command === 'hook:refresh') {
@@ -127,7 +140,7 @@ async function main(): Promise<number> {
     }, `${BASE_URLS[args.env].api}/mcp`, args.env, args.tenant);
     return 0;
   }
-  if (args.command === 'logout') { await logout(args.env, io); io.print('Sesión de Tarvik cerrada.'); return 0; }
+  if (args.command === 'logout') { await logout(args.env, io); await forgetAccountLocale(homedir(), args.env); io.print(t().login.closed); return 0; }
   if ('flags' in args) return runCommand(args.command, args);
   // Whatever happens, a session start never fails because of Tarvik: the worst case is starting without its context.
   const hook = await runSessionStartHook({ cwd: await hookCwd(), homeDir: homedir(), fetch: (url, init) => fetch(url, init), now: () => new Date(), timeoutMs: HOOK_TIMEOUT_MS, refreshLater })

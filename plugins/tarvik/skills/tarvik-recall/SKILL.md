@@ -1,12 +1,14 @@
 ---
 name: tarvik-recall
-description: Consulta la memoria de Tarvik y responde citando los registros. Úsala cuando la persona pregunte "¿qué sabemos de X?", "¿cómo resolvimos X?", "¿hay algo sobre…?", "busca en mis notas", y antes de decidir algo que pudo resolverse en otro proyecto (una configuración, un error conocido, un patrón, una decisión previa).
+description: Consulta la memoria de Tarvik y responde citando los registros (searches Tarvik's memory; consulta a memória do Tarvik). Úsala cuando la persona pregunte "¿qué sabemos de X?", "¿cómo resolvimos X?", "¿hay algo sobre…?", "busca en mis notas"; "what do we know about X?", "how did we solve X?", "search my notes"; "o que sabemos sobre X?", "como resolvemos X?", "busque nas minhas notas"; y antes de decidir algo que pudo resolverse en otro proyecto (una configuración, un error conocido, un patrón, una decisión previa).
 when_to_use: Antes de decidir y cuando la persona pregunta por conocimiento guardado.
 ---
 
 # tarvik-recall
 
 Nunca escribes vigente: esta skill solo lee. Respeta las exclusiones de contenido de la organización y las tuyas (llegan como reglas en el paquete de arranque): no busques ni muestres contenido excluido.
+
+**Idioma.** Responde en el idioma en que la persona te habla. Los registros quedan en el idioma en que se escribieron: si citas uno en otro idioma, explícalo en el de la persona y no lo presentes como texto literal.
 
 ## Pasos
 

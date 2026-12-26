@@ -11,7 +11,8 @@ Con el plugin instalado, cada sesión de Claude Code:
 - **arranca sabiendo** las reglas vigentes y la ficha del proyecto en el que estás, en un paquete sellado, con la organización primero y después lo tuyo;
 - **funciona sin red**, con la última copia local;
 - **captura lo que vale la pena**: el agente propone aprendizajes, reglas y documentos, y una persona los aprueba en Tarvik antes de que rijan;
-- **consulta** la memoria por el MCP, citando cada registro.
+- **consulta** la memoria por el MCP, citando cada registro;
+- **te habla en tu idioma**: español, inglés o portugués ([cómo lo elige](docs/configuracion.md#idioma)).
 
 ## Empieza en 3 pasos
 

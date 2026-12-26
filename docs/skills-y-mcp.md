@@ -2,7 +2,7 @@
 
 ## Skills
 
-No hace falta invocarlas por nombre. El agente las elige por lo que dices:
+No hace falta invocarlas por nombre. El agente las elige por lo que dices, en español, inglés o portugués, y responde en el idioma en que le hablas:
 
 | Skill | Cuándo se activa | Qué hace |
 |---|---|---|

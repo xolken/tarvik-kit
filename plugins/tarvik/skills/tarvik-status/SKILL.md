@@ -1,12 +1,14 @@
 ---
 name: tarvik-status
-description: Muestra la salud de la memoria de Tarvik y del kit en esta máquina. Úsala cuando la persona pregunte "¿cómo está el sistema?", "¿cómo está la memoria?", "estado de Tarvik", "revisa el conocimiento", "mantenimiento", o cuando el arranque avise que faltan reglas, sesión o copia local.
+description: Muestra la salud de la memoria de Tarvik y del kit en esta máquina (Tarvik memory and kit health; saúde da memória e do kit). Úsala cuando la persona pregunte "¿cómo está el sistema?", "¿cómo está la memoria?", "estado de Tarvik", "revisa el conocimiento", "mantenimiento"; "how is the memory?", "Tarvik status", "check the knowledge"; "como está a memória?", "status do Tarvik", "revise o conhecimento"; o cuando el arranque avise que faltan reglas, sesión o copia local.
 when_to_use: Panel de salud de la memoria y del kit en esta máquina.
 ---
 
 # tarvik-status
 
 Nunca escribes vigente: esta skill solo lee y propone acciones. Respeta las exclusiones de contenido de la organización y las tuyas (llegan como reglas en el paquete de arranque): no muestres contenido excluido.
+
+**Idioma.** Responde en el idioma en que la persona te habla. Los registros quedan en el idioma en que se escribieron: si citas uno en otro idioma, explícalo en el de la persona y no lo presentes como texto literal.
 
 ## Pasos
 

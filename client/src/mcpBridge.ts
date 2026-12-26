@@ -1,3 +1,4 @@
+import { t } from './i18n/index.js';
 import type { Env } from './credentials.js';
 import { describeRejection, isSessionRefusal, loginHint, parseRejection } from './commands/io.js';
 import type { TokenError } from './login.js';
@@ -59,15 +60,15 @@ async function forward(io: BridgeIo, endpoint: string, env: Env, raw: string, te
       // (not a missing login), or one a new login alone does not fix, such as an account in no organization.
       // Without a reason it is a generic refusal with the status and the server's detail.
       const rejection = parseRejection(res.status, jsonOrNull(body));
-      const text = describeRejection(env, rejection, tenant, 'Tarvik rechazó la llamada');
+      const text = describeRejection(env, rejection, tenant, t().mcp.refused);
       if (isRequest) io.write(errorFor(message.id, SESSION_ERROR, isSessionRefusal(rejection) ? loginHint(env, 'session_expired') : text));
       return;
     }
     const out = messagesOf(body, res.headers.get('content-type') ?? '');
-    if (out.length === 0 && isRequest && !res.ok) io.write(errorFor(message.id, -32603, `Tarvik respondió ${res.status}`));
+    if (out.length === 0 && isRequest && !res.ok) io.write(errorFor(message.id, -32603, t().mcp.status(res.status)));
     for (const line of out) io.write(line);
   } catch (error) {
-    if (isRequest) io.write(errorFor(message.id, -32603, `No se pudo llegar a Tarvik: ${error instanceof Error ? error.message : String(error)}`));
+    if (isRequest) io.write(errorFor(message.id, -32603, t().mcp.unreachable(error instanceof Error ? error.message : String(error))));
   }
 }
 
